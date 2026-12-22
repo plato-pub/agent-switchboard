@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! Protocol-aware bidirectional relay with L7 inspection.
 //!
@@ -51,6 +52,8 @@ use tracing::{debug, warn};
 
 #[cfg(test)]
 pub(crate) mod correlation_dispatch_tests;
+#[cfg(test)]
+mod supplied_response_tests;
 #[cfg(test)]
 mod token_grant_ownership_tests;
 #[cfg(test)]
@@ -1204,8 +1207,9 @@ where
     }
 }
 
-/// Answer a streamed request body that request middleware rejected or failed,
-/// or that the sandbox stopped sending, then close the client connection.
+/// Answer a streamed request body that request middleware answered, rejected,
+/// or failed, or that the sandbox stopped sending, then close the client
+/// connection.
 async fn reject_live_request_body<C: AsyncRead + AsyncWrite + Unpin>(
     client: &mut C,
     ctx: &L7EvalContext,
@@ -1228,6 +1232,22 @@ async fn reject_live_request_body<C: AsyncRead + AsyncWrite + Unpin>(
         context.with_request_id(correlation.request_id())
     }));
     match failure {
+        crate::l7::rest::LiveRequestFailure::Middleware {
+            response: Some(response),
+            ..
+        } => {
+            if let Some(correlation) = correlation {
+                correlation.record_outcome(HttpOutcome::Allowed);
+                correlation.record_response_status(response.status);
+            }
+            return crate::l7::middleware::send_supplied_response(
+                client,
+                response,
+                &request.action,
+                correlation.map(RequestCorrelation::request_id),
+            )
+            .await;
+        }
         crate::l7::rest::LiveRequestFailure::Middleware {
             denial, failure, ..
         } => {
@@ -2057,6 +2077,18 @@ where
                         denial.as_ref(),
                         failure.as_ref(),
                         &redacted_target,
+                        Some(correlation.request_id()),
+                    )
+                    .await
+                    .map_err(&capture_error)?;
+                    return Ok(());
+                }
+                MiddlewareApplyResult::Responded(response) => {
+                    correlation.answer_from_middleware(response.status);
+                    crate::l7::middleware::send_supplied_response(
+                        client,
+                        &response,
+                        &request_info.action,
                         Some(correlation.request_id()),
                     )
                     .await
@@ -2968,6 +3000,18 @@ where
                     .map_err(&capture_error)?;
                     return Ok(());
                 }
+                MiddlewareApplyResult::Responded(response) => {
+                    correlation.answer_from_middleware(response.status);
+                    crate::l7::middleware::send_supplied_response(
+                        client,
+                        &response,
+                        &request_info.action,
+                        Some(correlation.request_id()),
+                    )
+                    .await
+                    .map_err(&capture_error)?;
+                    return Ok(());
+                }
                 MiddlewareApplyResult::AdmissionExhausted => {
                     correlation.reject_inspection(
                         503,
@@ -3608,6 +3652,18 @@ where
                     .map_err(&capture_error)?;
                     return Ok(());
                 }
+                MiddlewareApplyResult::Responded(response) => {
+                    correlation.answer_from_middleware(response.status);
+                    crate::l7::middleware::send_supplied_response(
+                        client,
+                        &response,
+                        &request_info.action,
+                        Some(correlation.request_id()),
+                    )
+                    .await
+                    .map_err(&capture_error)?;
+                    return Ok(());
+                }
                 MiddlewareApplyResult::AdmissionExhausted => {
                     correlation.reject_inspection(
                         503,
@@ -3988,6 +4044,18 @@ where
                         denial.as_ref(),
                         failure.as_ref(),
                         &redacted_target,
+                        Some(correlation.request_id()),
+                    )
+                    .await
+                    .map_err(&capture_error)?;
+                    return Ok(());
+                }
+                MiddlewareApplyResult::Responded(response) => {
+                    correlation.answer_from_middleware(response.status);
+                    crate::l7::middleware::send_supplied_response(
+                        client,
+                        &response,
+                        &request_info.action,
                         Some(correlation.request_id()),
                     )
                     .await
@@ -4829,6 +4897,7 @@ where
             );
             // The passthrough path enforces no L7 policy, so there is no
             // body-aware decision to re-check after a transformation.
+            let method = req.action.clone();
             let result = exchange
                 .apply_request_correlated(
                     req,
@@ -4878,6 +4947,18 @@ where
                         denial.as_ref(),
                         failure.as_ref(),
                         &redacted_target,
+                        receipt.map(RequestCorrelation::request_id),
+                    )
+                    .await
+                    .map_err(&capture_error)?;
+                    return Ok(());
+                }
+                MiddlewareApplyResult::Responded(response) => {
+                    correlation.answer_from_middleware(response.status);
+                    crate::l7::middleware::send_supplied_response(
+                        client,
+                        &response,
+                        &method,
                         receipt.map(RequestCorrelation::request_id),
                     )
                     .await
@@ -9560,7 +9641,9 @@ network_policies:
             MiddlewareApplyResult::AdmissionExhausted => {
                 panic!("test middleware work admission must be available")
             }
-            MiddlewareApplyResult::Streamed { .. } | MiddlewareApplyResult::RequestTimeout => {
+            MiddlewareApplyResult::Streamed { .. }
+            | MiddlewareApplyResult::RequestTimeout
+            | MiddlewareApplyResult::Responded(_) => {
                 panic!("legacy middleware collects the request body")
             }
         }

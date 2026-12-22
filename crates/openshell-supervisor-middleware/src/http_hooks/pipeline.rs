@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! HTTP hook stage pipeline, shared by request and response evaluation.
 //!
@@ -29,13 +30,14 @@ use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use openshell_core::proto::{
-    Decision, HeaderMutation, HttpBegin, HttpBodyLimits, HttpBodyMode, HttpBodyModeUnavailable,
-    HttpBodyUnavailableReason, HttpDenial, HttpFinish, HttpHeader, HttpInputChunk, HttpInputEnd,
-    HttpOutputChunk, HttpOutputStart, HttpPreflightResult, HttpRequestHookEvent,
-    HttpRequestHookPreflight, HttpRequestPreflightHead, HttpResponseHookEvent,
-    HttpResponseHookPreflight, HttpResponsePreflightHead, HttpWholeBody, HttpWholeBodyResult,
-    MiddlewareDiagnostics, MiddlewareSessionEnd, MiddlewareSessionEndReason, RequestContext,
-    SupervisorMiddlewarePhase, http_inspect, http_preflight_result, http_request_hook_event,
+    Decision, ExistingHeaderAction, HeaderMutation, HttpBegin, HttpBodyLimits, HttpBodyMode,
+    HttpBodyModeUnavailable, HttpBodyUnavailableReason, HttpDenial, HttpFinish, HttpHeader,
+    HttpInputChunk, HttpInputEnd, HttpOutputChunk, HttpOutputStart, HttpPreflightResult,
+    HttpRequestHookEvent, HttpRequestHookPreflight, HttpRequestPreflightHead,
+    HttpResponseHookEvent, HttpResponseHookPreflight, HttpResponsePreflightHead,
+    HttpSuppliedResponse, HttpWholeBody, HttpWholeBodyResult, MiddlewareDiagnostics,
+    MiddlewareSessionEnd, MiddlewareSessionEndReason, RequestContext, SupervisorMiddlewarePhase,
+    WriteHeader, header_mutation, http_inspect, http_preflight_result, http_request_hook_event,
     http_response_hook_event, http_whole_body_result,
 };
 
@@ -45,7 +47,8 @@ use crate::{
     ChainRunner, DescribedChainEntry, HttpHookVersion, HttpRequestFailureKind,
     MAX_MIDDLEWARE_CHAIN_TIMEOUT, MAX_MIDDLEWARE_PAYLOAD_BYTES, MiddlewareDenial,
     MiddlewareDiagnosticPolicy, MiddlewareInvocation, MiddlewareSessionPermit, NamespacedFinding,
-    OnError, PlatformFailure, TransformedBodyPolicy, middleware_denial_reason, safe_reason,
+    OnError, PlatformFailure, SuppliedResponse, TransformedBodyPolicy, middleware_denial_reason,
+    safe_reason,
 };
 
 /// Largest normalized body chunk a stage sends or receives.
@@ -157,6 +160,8 @@ pub enum HttpStageOutcome {
     Continue,
     /// The stage denied the exchange.
     Deny,
+    /// The stage supplied the response.
+    Respond,
     /// Preflight selected `WHOLE_BODY`.
     WholeBody,
     /// Preflight selected DUPLEX.
@@ -271,17 +276,20 @@ impl HttpStageDiagnostics {
     }
 }
 
-/// The exchange failed closed or was denied.
+/// The exchange failed closed, was denied, or was answered by a stage.
 #[derive(Debug)]
 pub struct HttpMiddlewareFailure {
     /// Cause preserved independently of sandbox failure codes and diagnostics.
     pub kind: Option<HttpRequestFailureKind>,
     /// Platform-owned reason: `middleware_denied:<config>[:<code>]` for a
-    /// denial, `middleware_failed: <reason>` for a failure, and
+    /// denial, `middleware_responded:<config>` for a supplied response,
+    /// `middleware_failed: <reason>` for a failure, and
     /// `middleware_cancelled: <reason>` when the input producer went away.
     pub reason: String,
     /// Present only when a stage denied the exchange.
     pub denial: Option<MiddlewareDenial>,
+    /// Present only when a stage supplied the response.
+    pub response: Option<Box<SuppliedResponse>>,
     /// Present when the exchange failed closed for a reason the sandbox may
     /// see.
     pub failure: Option<Box<MiddlewareFailureDetail>>,
@@ -493,6 +501,8 @@ pub(super) enum StageResult {
     OutputChunk(HttpOutputChunk),
     Finish(HttpFinish),
     Deny(HttpDenial),
+    /// Only request stages supply a response.
+    Respond(HttpSuppliedResponse),
 }
 
 /// Results of one stage exchange. `None` is an unset or unknown result.
@@ -502,7 +512,7 @@ type StageResults =
 /// Conversions between the stage events and results and one RPC's messages,
 /// which differ in their preflight and denial variant.
 macro_rules! hook_messages {
-    ($event:ident, $result:ident, $denial:ident) => {
+    ($event:ident, $result:ident, $denial:ident $(, $respond:ident)?) => {
         impl From<StageEvent> for openshell_core::proto::$event::Event {
             fn from(event: StageEvent) -> Self {
                 match event {
@@ -525,13 +535,19 @@ macro_rules! hook_messages {
                     Wire::OutputChunk(chunk) => Self::OutputChunk(chunk),
                     Wire::Finish(finish) => Self::Finish(finish),
                     Wire::$denial(deny) => Self::Deny(deny),
+                    $(Wire::$respond(response) => Self::Respond(response),)?
                 }
             }
         }
     };
 }
 
-hook_messages!(http_request_hook_event, http_request_hook_result, Deny);
+hook_messages!(
+    http_request_hook_event,
+    http_request_hook_result,
+    Deny,
+    Respond
+);
 hook_messages!(
     http_response_hook_event,
     http_response_hook_result,
@@ -675,6 +691,7 @@ pub struct Preflight {
     pub allowed: bool,
     pub reason: String,
     pub denial: Option<MiddlewareDenial>,
+    pub response: Option<Box<SuppliedResponse>>,
     pub failure: Option<MiddlewareFailureDetail>,
     /// Head after the initial preflight prefix.
     pub headers: Vec<HttpHeader>,
@@ -837,6 +854,7 @@ async fn prepare_stage(
         let result = match classify_result(entry, first)? {
             StageResult::PreflightResult(result) => result,
             StageResult::Deny(deny) => return Err(denial(entry, deny.diagnostics.as_ref())),
+            StageResult::Respond(response) => return Err(supplied_response(entry, response)),
             _ => {
                 return Err(entry_failure(
                     entry,
@@ -967,6 +985,7 @@ pub async fn preflight(
         allowed: true,
         reason: String::new(),
         denial: None,
+        response: None,
         failure: None,
         headers,
         header_mutations,
@@ -986,6 +1005,7 @@ impl PreflightState {
         let HttpMiddlewareFailure {
             reason,
             denial,
+            response,
             failure,
             diagnostics,
             ..
@@ -995,6 +1015,7 @@ impl PreflightState {
             allowed: false,
             reason,
             denial,
+            response,
             failure: failure.map(|failure| *failure),
             headers: self.headers,
             header_mutations: self.header_mutations,
@@ -1561,6 +1582,7 @@ async fn run_checkpoint(
                 kind,
                 reason,
                 denial: None,
+                response: None,
                 failure: None,
                 end_reason: MiddlewareSessionEndReason::PolicyDenial,
                 diagnostics: Box::new(HttpStageDiagnostics {
@@ -1965,6 +1987,7 @@ async fn drive_buffered(
         StageResult::Deny(deny) => {
             return Err(denial(entry, deny.diagnostics.as_ref()).into());
         }
+        StageResult::Respond(response) => return Err(supplied_response(entry, response).into()),
         _ => {
             return Err(entry_failure(entry, InvalidResult("whole_body_result_expected")).into());
         }
@@ -2489,8 +2512,93 @@ pub(super) fn denial(
         kind: None,
         reason: middleware_denial_reason(&denial.config_name, denial.reason_code.as_deref()),
         denial: Some(denial),
+        response: None,
         failure: None,
         end_reason: MiddlewareSessionEndReason::MiddlewareDenial,
+        diagnostics: Box::new(retained),
+    }
+}
+
+/// The stage supplied the response, which ends the exchange: nothing is
+/// forwarded to the original server.
+fn supplied_response(
+    entry: &DescribedChainEntry,
+    response: HttpSuppliedResponse,
+) -> HttpMiddlewareFailure {
+    let diagnostics = match validate_diagnostics(entry, response.diagnostics.as_ref()) {
+        Ok(diagnostics) => diagnostics,
+        Err(failure) => return failure,
+    };
+    let Ok(status @ 200..=599) = u16::try_from(response.status_code) else {
+        return entry_failure(entry, InvalidResult("supplied_response_status_invalid"));
+    };
+    if matches!(status, 204 | 304) && !response.body.is_empty() {
+        return entry_failure(entry, InvalidResult("supplied_response_body_not_allowed"));
+    }
+    if response.body.len() > MAX_MIDDLEWARE_PAYLOAD_BYTES {
+        return entry_failure(entry, BodyOverLimit("supplied_response_body_over_capacity"));
+    }
+    // The headers follow the rules for writing an HTTP hook response head.
+    let writes: Vec<_> = response
+        .headers
+        .into_iter()
+        .map(|header| HeaderMutation {
+            operation: Some(header_mutation::Operation::Write(WriteHeader {
+                name: header.name,
+                value: header.value,
+                on_existing: ExistingHeaderAction::Append as i32,
+            })),
+        })
+        .collect();
+    let headers = match headers::apply(HeaderAuthority::SuppliedResponse, &[], &[], &writes) {
+        Ok(headers) => headers,
+        Err(error) => return mutation_failure(entry, &error),
+    };
+    // A stated length must match the body, unless no body is sent: the
+    // platform cannot tell an answer to HEAD from one with an empty body.
+    let (lengths, headers): (Vec<_>, _) = headers
+        .into_iter()
+        .partition(|header| header.name == "content-length");
+    let content_length = match lengths.as_slice() {
+        [] => None,
+        [length] if status != 204 && length.value.bytes().all(|b| b.is_ascii_digit()) => {
+            match length.value.parse::<u64>() {
+                Ok(stated) if response.body.is_empty() || stated == response.body.len() as u64 => {
+                    Some(stated)
+                }
+                _ => {
+                    return entry_failure(
+                        entry,
+                        InvalidResult("supplied_response_content_length_invalid"),
+                    );
+                }
+            }
+        }
+        _ => {
+            return entry_failure(
+                entry,
+                InvalidResult("supplied_response_content_length_invalid"),
+            );
+        }
+    };
+    let reason_code = nonempty(&diagnostics.reason_code);
+    let mut retained = HttpStageDiagnostics::default();
+    collect_diagnostics(entry, diagnostics, &mut retained);
+    retained
+        .invocations
+        .push(invocation(entry, HttpStageOutcome::Respond, reason_code));
+    HttpMiddlewareFailure {
+        kind: None,
+        reason: format!("middleware_responded:{}", entry.entry.name),
+        denial: None,
+        response: Some(Box::new(SuppliedResponse {
+            status,
+            headers,
+            body: response.body,
+            content_length,
+        })),
+        failure: None,
+        end_reason: MiddlewareSessionEndReason::Normal,
         diagnostics: Box::new(retained),
     }
 }
@@ -2525,6 +2633,7 @@ fn entry_failure_with_code(
         kind: Some(kind),
         reason: format!("middleware_failed: {reason}"),
         denial: None,
+        response: None,
         failure: Some(Box::new(MiddlewareFailureDetail {
             config_name: Some(entry.entry.name.clone()),
             code,
@@ -2541,6 +2650,7 @@ fn platform_failure(failure: PlatformFailure) -> HttpMiddlewareFailure {
         kind: Some(kind),
         reason: format!("middleware_failed: {reason}"),
         denial: None,
+        response: None,
         failure: None,
         end_reason: MiddlewareSessionEndReason::MiddlewareFailure,
         diagnostics: Box::new(HttpStageDiagnostics {
@@ -2556,6 +2666,7 @@ fn cancelled(reason: &str) -> HttpMiddlewareFailure {
         kind: Some(kind),
         reason: format!("middleware_cancelled: {reason}"),
         denial: None,
+        response: None,
         failure: None,
         end_reason: MiddlewareSessionEndReason::Cancellation,
         diagnostics: Box::new(HttpStageDiagnostics {

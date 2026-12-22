@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! Request bodies routed through HTTP hook request middleware.
 //!
@@ -537,11 +538,11 @@ fn commit_live_head(
     apply_header_mutations(&head, late_mutations)
 }
 
-/// A live request body failed before any response byte reached the client.
+/// A live request body ended before any response byte reached the client.
 /// The caller answers the client and closes the connection.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum LiveRequestFailure {
-    /// Request middleware rejected or failed the body.
+    /// Request middleware answered, rejected, or failed the request.
     #[error("{reason}")]
     #[diagnostic(help("local upstream delivery: {delivery:?}"))]
     Middleware {
@@ -550,6 +551,8 @@ pub enum LiveRequestFailure {
         delivery: RequestDelivery,
         reason: String,
         denial: Option<openshell_supervisor_middleware::MiddlewareDenial>,
+        /// A stage supplied the response; nothing reached the upstream.
+        response: Option<Box<openshell_supervisor_middleware::SuppliedResponse>>,
         failure: Option<openshell_supervisor_middleware::MiddlewareFailureDetail>,
     },
     /// The sandbox stopped sending the request body.
@@ -802,6 +805,9 @@ fn live_inspection_outcome(uploaded: &Result<()>) -> Outcome {
     }
     match error.downcast_ref::<LiveRequestFailure>() {
         Some(LiveRequestFailure::ClientTimeout { .. }) => Outcome::Timeout,
+        Some(LiveRequestFailure::Middleware {
+            response: Some(_), ..
+        }) => Outcome::Success,
         Some(LiveRequestFailure::Middleware {
             denial: Some(_), ..
         }) => Outcome::Denied,

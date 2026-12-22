@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! HTTP hook registration rules and stage state machine.
 
@@ -491,6 +492,9 @@ impl InProcessMiddleware for ScriptedStage {
                     http_request_hook_result::Result::OutputChunk(v) => R::OutputChunk(v),
                     http_request_hook_result::Result::Finish(v) => R::Finish(v),
                     http_request_hook_result::Result::Deny(v) => R::BlockDelivery(v),
+                    http_request_hook_result::Result::Respond(_) => {
+                        panic!("a response stage cannot supply a response")
+                    }
                 }),
             })
         })))

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! Request receipts and emission-time correlation without changing audit records.
 
@@ -537,6 +538,13 @@ impl RequestCorrelation {
         };
         self.finish_inspection(result);
         self.record_rejection(status, outcome, reason);
+    }
+
+    /// Finish an inspection whose request middleware supplied the response.
+    pub(crate) fn answer_from_middleware(&self, status: u16) {
+        self.finish_inspection(Outcome::Success);
+        self.record_outcome(HttpOutcome::Allowed);
+        self.record_response_status(status);
     }
 
     pub(crate) fn reject_request_middleware(

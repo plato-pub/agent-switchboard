@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 syntax = "proto3";
 
@@ -192,14 +193,15 @@ message HttpResponseHookEvent {
 }
 
 // HTTP hooks. One ordered result in a HttpHooks.EvaluateHttpRequestHook
-// stream. Preflight requires preflight_result or deny. WHOLE_BODY ends with
-// whole_body_result or deny. DUPLEX sends output_start before any
+// stream. Preflight requires preflight_result, deny, or respond. WHOLE_BODY
+// ends with whole_body_result, deny, or respond. DUPLEX sends output_start before any
 // output_chunk, even for an empty output, and ends with finish or deny. An
 // unset or unknown result fails the exchange closed.
 //
 // A service may close its result stream right after the result that ends its
-// part in the exchange (continue_without_body, whole_body_result, finish, or
-// deny), or keep it open until session_end. OpenShell accepts both.
+// part in the exchange (continue_without_body, whole_body_result, finish,
+// deny, or respond), or keep it open until session_end. OpenShell accepts
+// both.
 message HttpRequestHookResult {
   oneof result {
     HttpPreflightResult preflight_result = 1;
@@ -208,6 +210,7 @@ message HttpRequestHookResult {
     HttpOutputChunk output_chunk = 4;
     HttpFinish finish = 5;
     HttpDenial deny = 6;
+    HttpSuppliedResponse respond = 7;
   }
 }
 
@@ -518,6 +521,22 @@ message HttpFinish {
 // does not understand, denies it with a reason_code that says so.
 message HttpDenial {
   MiddlewareDiagnostics diagnostics = 1;
+}
+
+// Terminal answer to a request, supplied by the service at preflight or in
+// place of whole_body_result. OpenShell returns it to the sandbox, does not
+// forward the request to the external service, and closes the connection.
+message HttpSuppliedResponse {
+  // 200 to 599.
+  uint32 status_code = 1;
+  // Any header except framing and connection headers, proxy authentication
+  // headers, and OpenShell's own. Content-Length must match the body, or
+  // describe the body that an answer to HEAD or a 304 omits; OpenShell adds
+  // it otherwise, and adds X-OpenShell-Request-Id and Connection.
+  repeated HttpHeader headers = 2;
+  // At most 4 MiB, and empty for 204 and 304.
+  bytes body = 3;
+  MiddlewareDiagnostics diagnostics = 4;
 }
 
 message MiddlewareDiagnostics {

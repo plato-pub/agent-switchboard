@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! Validation and logical application of HTTP middleware header mutations.
 
@@ -26,6 +27,11 @@ pub enum HeaderAuthority {
     /// `Content-Digest`. They are not stripped when a body changes: the stage
     /// that changes the body owns them.
     HookResponse,
+    /// A response a stage supplies in place of the server's. The stage answers
+    /// as the server, so only the headers the platform owns are protected:
+    /// framing, connection, proxy authentication, and its own headers. The
+    /// caller checks `Content-Length` against the body.
+    SuppliedResponse,
     ResponseTrailers,
 }
 
@@ -326,6 +332,18 @@ fn validate_authority(
         HeaderAuthority::HookResponse | HeaderAuthority::ResponseTrailers => {
             is_response_protected(normalized_name)
         }
+        HeaderAuthority::SuppliedResponse => {
+            is_response_protected(normalized_name)
+                && !matches!(
+                    normalized_name,
+                    "authentication-info"
+                        | "content-encoding"
+                        | "content-length"
+                        | "content-range"
+                        | "set-cookie"
+                        | "www-authenticate"
+                )
+        }
     };
     if protected {
         return Err(HeaderMutationError::Protected {
@@ -503,6 +521,7 @@ mod tests {
             HeaderAuthority::RequestTrailers,
             HeaderAuthority::Response,
             HeaderAuthority::HookResponse,
+            HeaderAuthority::SuppliedResponse,
             HeaderAuthority::ResponseTrailers,
         ] {
             let name = "X-OpenShell-Request-ID";
@@ -896,6 +915,47 @@ mod tests {
         )
         .expect_err("cannot label a plaintext body as encoded");
         assert!(matches!(error, HeaderMutationError::Protected { .. }));
+    }
+
+    #[test]
+    fn supplied_response_may_set_server_headers() {
+        for name in [
+            "Set-Cookie",
+            "WWW-Authenticate",
+            "Authentication-Info",
+            "Content-Encoding",
+            "Content-Length",
+            "Content-Range",
+        ] {
+            apply(
+                HeaderAuthority::SuppliedResponse,
+                &[],
+                &[],
+                &[write(name, "value", ExistingHeaderAction::Append)],
+            )
+            .expect("server header");
+        }
+        for name in [
+            "Proxy-Authenticate",
+            "Proxy-Authentication-Info",
+            "X-OpenShell-Credential-Token",
+            "Transfer-Encoding",
+            "Connection",
+        ] {
+            let error = apply(
+                HeaderAuthority::SuppliedResponse,
+                &[],
+                &[],
+                &[write(name, "value", ExistingHeaderAction::Append)],
+            )
+            .expect_err("protected header");
+            assert_eq!(
+                error,
+                HeaderMutationError::Protected {
+                    name: name.to_string()
+                }
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! Supervisor middleware registration and chain execution.
 
@@ -705,6 +706,18 @@ pub struct MiddlewareDenial {
     /// Validated service-defined code. Free-form service reason text is never
     /// carried into client responses or security logs.
     pub reason_code: Option<String>,
+}
+
+/// Response a request stage supplied in place of the original server's.
+/// Its headers passed the supplied response rules; the platform adds framing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuppliedResponse {
+    pub status: u16,
+    pub headers: Vec<HttpHeader>,
+    pub body: Vec<u8>,
+    /// The `Content-Length` the stage stated. It equals the body's size, or the
+    /// body is empty, as for an answer to HEAD or a 304.
+    pub content_length: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

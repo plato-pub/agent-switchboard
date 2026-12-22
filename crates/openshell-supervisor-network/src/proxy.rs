@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! HTTP CONNECT proxy with OPA policy evaluation and process-identity binding.
 
@@ -7038,6 +7039,14 @@ async fn handle_forward_proxy_inner(
                 );
                 respond(client, &response).await?;
                 crate::l7::middleware::close_after_early_response(client).await?;
+                return Ok(());
+            }
+            crate::l7::middleware::MiddlewareApplyResult::Responded(response) => {
+                correlation.answer_from_middleware(response.status);
+                crate::l7::middleware::send_supplied_response(
+                    client, &response, method, receipt_id,
+                )
+                .await?;
                 return Ok(());
             }
             crate::l7::middleware::MiddlewareApplyResult::AdmissionExhausted => {
@@ -14475,7 +14484,8 @@ network_policies:
                 panic!("test middleware work admission must be available")
             }
             crate::l7::middleware::MiddlewareApplyResult::Streamed { .. }
-            | crate::l7::middleware::MiddlewareApplyResult::RequestTimeout => {
+            | crate::l7::middleware::MiddlewareApplyResult::RequestTimeout
+            | crate::l7::middleware::MiddlewareApplyResult::Responded(_) => {
                 panic!("legacy middleware collects the request body")
             }
         }
@@ -14577,7 +14587,8 @@ network_policies:
                 panic!("blocking middleware should already hold admission")
             }
             crate::l7::middleware::MiddlewareApplyResult::Streamed { .. }
-            | crate::l7::middleware::MiddlewareApplyResult::RequestTimeout => {
+            | crate::l7::middleware::MiddlewareApplyResult::RequestTimeout
+            | crate::l7::middleware::MiddlewareApplyResult::Responded(_) => {
                 panic!("legacy middleware collects the request body")
             }
         };

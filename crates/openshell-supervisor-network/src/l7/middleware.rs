@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! Supervisor middleware application for L7 requests.
 
@@ -81,6 +82,8 @@ pub enum MiddlewareApplyResult {
         failure: Option<MiddlewareFailureDetail>,
         failure_kind: Option<HttpRequestFailureKind>,
     },
+    /// A request stage supplied the response. Nothing reaches the upstream.
+    Responded(Box<openshell_supervisor_middleware::SuppliedResponse>),
     /// The platform's shared active-work and waiter capacities were both full.
     ///
     /// This is platform load shedding, not a selected middleware-stage failure,
@@ -1095,6 +1098,7 @@ async fn apply_middleware_chain_for_scheme_with_request_id_and_delivery_correlat
                     MiddlewareApplyResult::RequestTimeout => Some("request_timeout"),
                     MiddlewareApplyResult::Allowed(_)
                     | MiddlewareApplyResult::Streamed { .. }
+                    | MiddlewareApplyResult::Responded(_)
                     | MiddlewareApplyResult::Denied {
                         denial: Some(_), ..
                     } => None,
@@ -1271,12 +1275,15 @@ async fn apply_pipeline_middleware_chain<C: AsyncRead + AsyncWrite + Unpin + Sen
     };
     if !preflight.allowed {
         events.emit(
-            false,
+            preflight.response.is_some(),
             &preflight.reason,
             preflight.denial.as_ref(),
             HttpStageDiagnostics::default(),
             correlation,
         );
+        if let Some(response) = preflight.response {
+            return Ok(MiddlewareApplyResult::Responded(response));
+        }
         return Ok(MiddlewareApplyResult::Denied {
             denial: preflight.denial,
             failure: preflight.failure,
@@ -1621,7 +1628,7 @@ impl RequestEvents {
         correlation: Option<&super::correlation::RequestCorrelation>,
     ) {
         self.emit(
-            false,
+            failure.response.is_some(),
             &failure.reason,
             failure.denial.as_ref(),
             std::mem::take(&mut *failure.diagnostics),
@@ -1638,6 +1645,9 @@ impl RequestEvents {
         match error {
             BodyRunError::Middleware(mut failure) => {
                 self.middleware_failed(&mut failure, correlation);
+                if let Some(response) = failure.response {
+                    return Ok(MiddlewareApplyResult::Responded(response));
+                }
                 Ok(MiddlewareApplyResult::Denied {
                     denial: failure.denial,
                     failure: failure.failure.map(|failure| *failure),
@@ -1787,6 +1797,7 @@ impl RequestBodyStream {
                     delivery: self.delivery.clone(),
                     reason: failure.reason,
                     denial: failure.denial,
+                    response: failure.response,
                     failure: failure.failure.map(|failure| *failure),
                 }
             }
@@ -1977,6 +1988,51 @@ pub async fn send_middleware_rejection_response<C: AsyncRead + AsyncWrite + Unpi
         )
         .await?;
     }
+    close_after_early_response(client).await
+}
+
+/// Answer with the response a request stage supplied, then close the
+/// connection as after a rejection. The platform owns the framing.
+pub async fn send_supplied_response<C: AsyncRead + AsyncWrite + Unpin>(
+    client: &mut C,
+    response: &openshell_supervisor_middleware::SuppliedResponse,
+    method: &str,
+    request_id: Option<&str>,
+) -> Result<()> {
+    use std::fmt::Write as _;
+
+    let reason = http::StatusCode::from_u16(response.status)
+        .ok()
+        .and_then(|status| status.canonical_reason())
+        .unwrap_or("");
+    let mut head = format!("HTTP/1.1 {} {reason}\r\n", response.status);
+    for header in &response.headers {
+        let _ = write!(head, "{}: {}\r\n", header.name, header.value);
+    }
+    // The stated length describes the body a HEAD answer or a 304 omits.
+    let bodyless = method.eq_ignore_ascii_case("HEAD") || response.status == 304;
+    let content_length = match response.content_length {
+        Some(stated) if bodyless => Some(stated),
+        _ if matches!(response.status, 204 | 304) => None,
+        _ => Some(response.body.len() as u64),
+    };
+    if let Some(content_length) = content_length {
+        let _ = write!(head, "Content-Length: {content_length}\r\n");
+    }
+    if let Some(request_id) = request_id {
+        let _ = write!(
+            head,
+            "{}: {request_id}\r\n",
+            openshell_core::token_grant_failure::REQUEST_ID_HEADER
+        );
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    let mut bytes = head.into_bytes();
+    if !method.eq_ignore_ascii_case("HEAD") {
+        bytes.extend_from_slice(&response.body);
+    }
+    client.write_all(&bytes).await.into_diagnostic()?;
+    client.flush().await.into_diagnostic()?;
     close_after_early_response(client).await
 }
 
@@ -2310,6 +2366,10 @@ pub(super) fn middleware_events(
             event = event
                 .status(StatusId::Failure)
                 .status_detail(&outcome.reason);
+        } else if outcome.reason.strip_prefix("middleware_responded:")
+            == Some(invocation.name.as_str())
+        {
+            event = event.status_detail(&outcome.reason);
         }
         let event = event.build();
         events.push(event);

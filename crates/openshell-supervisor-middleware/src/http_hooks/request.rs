@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 
 //! HTTP hook request middleware at `PRE_CREDENTIALS`.
 //!
@@ -25,7 +26,7 @@ use super::{has_content_coding, validate_head_input};
 use crate::headers::HeaderAuthority;
 use crate::{
     ChainRunner, DescribedChainEntry, MAX_MIDDLEWARE_CHAIN_TIMEOUT, MAX_MIDDLEWARE_PAYLOAD_BYTES,
-    MiddlewareDenial, TransformedBodyPolicy, ensure_chain_capacity,
+    MiddlewareDenial, SuppliedResponse, TransformedBodyPolicy, ensure_chain_capacity,
 };
 
 /// Default largest request body output withheld before upstream contact.
@@ -60,6 +61,8 @@ pub struct HttpRequestPreflightOutcome {
     pub allowed: bool,
     pub reason: String,
     pub denial: Option<MiddlewareDenial>,
+    /// Present when a stage supplied the response. Nothing is forwarded.
+    pub response: Option<Box<SuppliedResponse>>,
     /// Present when the chain failed closed for a reason the sandbox may see.
     pub failure: Option<MiddlewareFailureDetail>,
     /// Head after the initial preflight prefix.
@@ -251,6 +254,7 @@ impl ChainRunner {
             allowed: preflight.allowed,
             reason: preflight.reason,
             denial: preflight.denial,
+            response: preflight.response,
             failure: preflight.failure,
             headers: preflight.headers,
             header_mutations: preflight.header_mutations,
@@ -286,6 +290,7 @@ fn outcome(
         allowed: true,
         reason: String::new(),
         denial: None,
+        response: None,
         failure: None,
         headers,
         header_mutations: Vec::new(),
