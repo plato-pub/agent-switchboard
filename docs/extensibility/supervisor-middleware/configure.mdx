@@ -54,7 +54,7 @@ timeout = "500ms"
 </ParamField>
 
 <ParamField path="timeout" type="string" default="500ms">
-  Time limit for `Describe`, `ValidateConfig`, and individual evaluations or stream exchanges. Use an integer followed by `ms` or `s`, from `10ms` through `300s`. A binding may advertise a shorter evaluation timeout. Accepted HTTP response and WebSocket streams have no connection-wide deadline.
+  Time limit for `Describe`, `ValidateConfig`, and individual evaluations or stream exchanges. Use an integer followed by `ms` or `s`, from `10ms` through `300s`. Only HTTP hooks use a limit above `30s`; other evaluations still end within 30 seconds. A binding may advertise a shorter evaluation timeout. Accepted HTTP response and WebSocket streams have no connection-wide deadline.
 </ParamField>
 
 <ParamField path="tls_ca_cert_path" type="string">
