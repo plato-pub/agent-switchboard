@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses, longer middleware timeouts.
 
 //! HTTP hook stage pipeline, shared by request and response evaluation.
 //!
@@ -768,6 +768,16 @@ pub(super) async fn open_stage(
 
 /// Deadline of one preflight exchange: the binding timeout, bounded by the
 /// chain deadline.
+/// Time the chain may spend before every stage has answered its preflight:
+/// [`MAX_MIDDLEWARE_CHAIN_TIMEOUT`], or the longest stage timeout if that is
+/// longer.
+pub(super) fn chain_timeout(described: &[DescribedChainEntry]) -> Duration {
+    described
+        .iter()
+        .map(DescribedChainEntry::timeout)
+        .fold(MAX_MIDDLEWARE_CHAIN_TIMEOUT, Duration::max)
+}
+
 pub(super) fn preflight_deadline(
     entry: &DescribedChainEntry,
     chain_deadline: Instant,
@@ -1914,8 +1924,9 @@ async fn drive_buffered(
     max_body_bytes: usize,
 ) -> Result<StageDone, StageError> {
     let Stage { entry, stream, .. } = stage;
-    // One deadline for receipt, processing, and delivery of the body.
-    let body_deadline = Instant::now() + shared.spec.timeouts.whole_body;
+    // One deadline for receipt, processing, and delivery of the body. A stage
+    // configured to take longer gets its own timeout instead.
+    let body_deadline = Instant::now() + shared.spec.timeouts.whole_body.max(entry.timeout());
     send_until(
         entry,
         stream,

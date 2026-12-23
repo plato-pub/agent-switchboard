@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses, longer middleware timeouts.
 
 //! Supervisor middleware registration and chain execution.
 
@@ -4786,7 +4786,7 @@ mod tests {
 
     #[test]
     fn registration_timeout_enforces_bounds() {
-        for timeout in ["9ms", "31s"] {
+        for timeout in ["9ms", "301s"] {
             let mut registration = external_registration(4096);
             registration.request_timeout = Some(proto_duration(timeout));
             assert!(validate_registration(&registration).is_err());
@@ -4796,7 +4796,7 @@ mod tests {
     #[test]
     fn manifest_binding_timeout_enforces_bounds() {
         let registration = external_registration(4096);
-        for timeout in ["9ms", "31s"] {
+        for timeout in ["9ms", "301s"] {
             let manifest = MiddlewareManifest {
                 name: "example/service".into(),
                 service_version: "test".into(),

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: longer middleware timeouts.
 
 //! Supervisor middleware contracts and platform-wide limits.
 
@@ -347,8 +348,9 @@ pub const DEFAULT_MIDDLEWARE_TIMEOUT: Duration = Duration::from_millis(500);
 /// Smallest operator-configured supervisor middleware RPC timeout.
 pub const MIN_MIDDLEWARE_TIMEOUT: Duration = Duration::from_millis(10);
 /// Largest operator-configured supervisor middleware RPC timeout.
-pub const MAX_MIDDLEWARE_TIMEOUT: Duration = Duration::from_secs(30);
-/// Maximum time a complete message may spend in all middleware stages.
+pub const MAX_MIDDLEWARE_TIMEOUT: Duration = Duration::from_mins(5);
+/// Maximum time a complete message may spend in all middleware stages, unless
+/// a stage's own timeout is longer.
 pub const MAX_MIDDLEWARE_CHAIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Maximum time WebSocket preflight may delay an upstream handshake.
 pub const MAX_MIDDLEWARE_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -420,7 +422,7 @@ pub fn parse_middleware_timeout(value: &str) -> Result<Duration, String> {
     };
 
     if timeout < MIN_MIDDLEWARE_TIMEOUT || timeout > MAX_MIDDLEWARE_TIMEOUT {
-        return Err(format!("timeout '{value}' must be between 10ms and 30s"));
+        return Err(format!("timeout '{value}' must be between 10ms and 300s"));
     }
     Ok(timeout)
 }
@@ -459,11 +461,11 @@ mod tests {
             MIN_MIDDLEWARE_TIMEOUT
         );
         assert_eq!(
-            parse_middleware_timeout("30s").unwrap(),
+            parse_middleware_timeout("300s").unwrap(),
             MAX_MIDDLEWARE_TIMEOUT
         );
         assert!(parse_middleware_timeout("9ms").is_err());
-        assert!(parse_middleware_timeout("30001ms").is_err());
+        assert!(parse_middleware_timeout("300001ms").is_err());
     }
 
     #[test]

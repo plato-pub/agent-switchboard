@@ -1,6 +1,7 @@
 ---
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# Modified by openshell-switchboard contributors, 2026: longer middleware timeouts.
 title: "Supervisor Middleware Configuration"
 sidebar-title: "Configuration"
 slug: "extensibility/supervisor-middleware/configure"
@@ -53,7 +54,7 @@ timeout = "500ms"
 </ParamField>
 
 <ParamField path="timeout" type="string" default="500ms">
-  Time limit for `Describe`, `ValidateConfig`, and individual evaluations or stream exchanges. Use an integer followed by `ms` or `s`, from `10ms` through `30s`. A binding may advertise a shorter evaluation timeout. Accepted HTTP response and WebSocket streams have no connection-wide deadline.
+  Time limit for `Describe`, `ValidateConfig`, and individual evaluations or stream exchanges. Use an integer followed by `ms` or `s`, from `10ms` through `300s`. A binding may advertise a shorter evaluation timeout. Accepted HTTP response and WebSocket streams have no connection-wide deadline.
 </ParamField>
 
 <ParamField path="tls_ca_cert_path" type="string">

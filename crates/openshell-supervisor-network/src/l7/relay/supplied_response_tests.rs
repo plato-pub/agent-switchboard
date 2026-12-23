@@ -78,6 +78,8 @@ enum AnswerAt {
 struct AnsweringStage {
     at: AnswerAt,
     response: HttpSuppliedResponse,
+    /// How long the service takes to answer.
+    delay: Duration,
 }
 
 fn answer(body: &[u8]) -> HttpSuppliedResponse {
@@ -139,12 +141,13 @@ impl InProcessMiddleware for AnsweringStage {
         &self,
         mut events: mpsc::Receiver<HttpRequestHookEvent>,
     ) -> std::result::Result<HttpRequestHookResultStream, tonic::Status> {
-        let (answer_at, response) = (self.at, self.response.clone());
+        let (answer_at, response, delay) = (self.at, self.response.clone(), self.delay);
         let (sender, receiver) = mpsc::channel(4);
         tokio::spawn(async move {
             while let Some(event) = events.recv().await {
                 let result = match (event.event, answer_at) {
                     (Some(http_request_hook_event::Event::Preflight(_)), AnswerAt::Preflight) => {
+                        tokio::time::sleep(delay).await;
                         http_request_hook_result::Result::Respond(response.clone())
                     }
                     (Some(http_request_hook_event::Event::Preflight(_)), AnswerAt::WholeBody) => {
@@ -158,6 +161,7 @@ impl InProcessMiddleware for AnsweringStage {
                         })
                     }
                     (Some(http_request_hook_event::Event::WholeBody(body)), _) => {
+                        tokio::time::sleep(delay).await;
                         let mut response = response.clone();
                         response.body.extend_from_slice(&body.data);
                         http_request_hook_result::Result::Respond(response)
@@ -188,7 +192,7 @@ async fn exchange(
     at: AnswerAt,
     response: HttpSuppliedResponse,
 ) -> (String, Vec<u8>) {
-    exchange_request(POST, middleware, at, response).await
+    exchange_request(POST, middleware, at, response, Duration::ZERO).await
 }
 
 async fn exchange_request(
@@ -196,11 +200,16 @@ async fn exchange_request(
     middleware: &str,
     at: AnswerAt,
     response: HttpSuppliedResponse,
+    delay: Duration,
 ) -> (String, Vec<u8>) {
     let data = format!("{middleware}{POLICIES}");
     let engine = OpaEngine::from_strings(POLICY, &data).expect("test policy");
     engine.set_middleware_runner_for_tests(openshell_supervisor_middleware::ChainRunner::new(
-        Arc::new(AnsweringStage { at, response }),
+        Arc::new(AnsweringStage {
+            at,
+            response,
+            delay,
+        }),
     ));
     let input = NetworkInput {
         host: "api.example.test".into(),
@@ -238,7 +247,7 @@ async fn exchange_request(
         )
         .await
     });
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(10) + delay, async {
         app.write_all(request).await.expect("send request");
         let mut response = Vec::new();
         app.read_to_end(&mut response).await.expect("read response");
@@ -311,6 +320,7 @@ async fn answer_to_head_states_the_full_length() {
         MIDDLEWARE,
         AnswerAt::Preflight,
         response,
+        Duration::ZERO,
     )
     .await;
     assert!(forwarded.is_empty(), "the original server was reached");
@@ -320,6 +330,27 @@ async fn answer_to_head_states_the_full_length() {
     assert_eq!(head.matches("\r\ncontent-length: ").count(), 1, "{head}");
     assert!(head.contains("\r\ncontent-length: 1234"), "{head}");
     assert_eq!(body, "");
+}
+
+/// The service's timeout (500 ms unless configured) bounds its answer, at
+/// preflight and after reading the body.
+#[tokio::test(start_paused = true)]
+async fn time_allowed_to_answer() {
+    for (at, delay, answered) in [
+        (AnswerAt::Preflight, Duration::from_millis(400), true),
+        (AnswerAt::Preflight, Duration::from_millis(600), false),
+        (AnswerAt::WholeBody, Duration::from_millis(400), true),
+        (AnswerAt::WholeBody, Duration::from_millis(600), false),
+    ] {
+        let (response, forwarded) =
+            exchange_request(POST, MIDDLEWARE, at, answer(b""), delay).await;
+        assert!(forwarded.is_empty(), "the original server was reached");
+        assert_eq!(
+            response.starts_with("HTTP/1.1 201 "),
+            answered,
+            "{delay:?}: {response}"
+        );
+    }
 }
 
 #[test]

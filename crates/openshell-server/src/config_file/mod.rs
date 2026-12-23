@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: longer middleware timeouts.
 
 //! TOML configuration file loader for the gateway.
 //!
@@ -1513,7 +1514,7 @@ impl TryFrom<&MiddlewareServiceFileConfig> for SupervisorMiddlewareService {
                 .transpose()
                 .map_err(|_| ConfigFileError::InvalidValue {
                     field: "openshell.supervisor_middleware.services.timeout",
-                    message: "must be a duration between 10ms and 30s",
+                    message: "must be a duration between 10ms and 300s",
                 })?
                 .map(openshell_core::time::duration_from_std)
                 .transpose()

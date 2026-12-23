@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses, longer middleware timeouts.
 
 //! HTTP hook request middleware at `PRE_CREDENTIALS`.
 //!
@@ -25,8 +25,8 @@ use super::pipeline::{
 use super::{has_content_coding, validate_head_input};
 use crate::headers::HeaderAuthority;
 use crate::{
-    ChainRunner, DescribedChainEntry, MAX_MIDDLEWARE_CHAIN_TIMEOUT, MAX_MIDDLEWARE_PAYLOAD_BYTES,
-    MiddlewareDenial, SuppliedResponse, TransformedBodyPolicy, ensure_chain_capacity,
+    ChainRunner, DescribedChainEntry, MAX_MIDDLEWARE_PAYLOAD_BYTES, MiddlewareDenial,
+    SuppliedResponse, TransformedBodyPolicy, ensure_chain_capacity,
 };
 
 /// Default largest request body output withheld before upstream contact.
@@ -219,7 +219,7 @@ impl ChainRunner {
                 ..outcome(input.headers, *failure.diagnostics)
             });
         }
-        let chain_deadline = Instant::now() + MAX_MIDDLEWARE_CHAIN_TIMEOUT;
+        let chain_deadline = Instant::now() + pipeline::chain_timeout(&described);
         let slot = if described.iter().any(DescribedChainEntry::is_resolved) {
             let Some(slot) = self.reserve_http_buffering_slot(chain_deadline).await else {
                 return Ok(capacity_exhausted(input.headers));

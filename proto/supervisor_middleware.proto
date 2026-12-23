@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses, longer middleware timeouts.
 
 syntax = "proto3";
 
@@ -142,7 +142,7 @@ message MiddlewareBinding {
   // Optional binding-specific RPC timeout. Empty uses the operator-configured
   // service timeout, or the 500ms platform default when that is also omitted.
   // A non-empty value may shorten but cannot extend the operator timeout.
-  // Values must be between 10ms and 30s.
+  // Values must be between 10ms and 300s.
   google.protobuf.Duration request_timeout = 104;
 }
 

@@ -25,11 +25,12 @@ use tokio::sync::mpsc;
 use super::pipeline::entry_failure;
 use crate::binding_policy::BindingPolicy;
 use crate::{
-    ChainEntry, ChainRunner, DescribedChainEntry, HttpBodyInput, HttpBodyOutput, HttpFailureCode,
-    HttpRequestHookResultStream, HttpRequestPreflightInput, HttpRequestView, HttpStageOutcome,
-    InProcessMiddleware, MAX_HTTP_HOOK_BUFFERING_SLOTS, MAX_HTTP_HOOK_STREAMING_SLOTS,
-    MAX_MIDDLEWARE_CHAIN_TIMEOUT, MiddlewareFailureDetail, MiddlewareRegistry, OnError,
-    TransformedBodyPolicy, authorize_external_manifest, validate_manifest_bindings,
+    ChainEntry, ChainRunner, DescribedChainEntry, HTTP_WHOLE_BODY_TIMEOUT, HttpBodyInput,
+    HttpBodyOutput, HttpFailureCode, HttpRequestHookResultStream, HttpRequestPreflightInput,
+    HttpRequestView, HttpStageOutcome, InProcessMiddleware, MAX_HTTP_HOOK_BUFFERING_SLOTS,
+    MAX_HTTP_HOOK_STREAMING_SLOTS, MAX_MIDDLEWARE_CHAIN_TIMEOUT, MiddlewareFailureDetail,
+    MiddlewareRegistry, OnError, TransformedBodyPolicy, authorize_external_manifest,
+    validate_manifest_bindings,
 };
 
 fn binding(operation: SupervisorMiddlewareOperation) -> MiddlewareBinding {
@@ -160,6 +161,8 @@ enum Body {
     Unchanged,
     Replace(&'static [u8]),
     Uppercase,
+    /// Never answer.
+    Stall,
 }
 
 /// In-memory HTTP hook stage with a fixed script.
@@ -376,6 +379,7 @@ impl InProcessMiddleware for ScriptedStage {
                                 Body::Unchanged => http_whole_body_result::Body::Unchanged(
                                     openshell_core::proto::HttpUnchanged {},
                                 ),
+                                Body::Stall => futures::future::pending().await,
                             }),
                             header_mutations: late_mutations.clone(),
                             ..Default::default()
@@ -587,7 +591,20 @@ async fn run_input(
     head: HttpRequestPreflightInput,
     body: &[u8],
 ) -> Run {
-    let (runner, described) = scripted_chain(stages).await;
+    run_with_timeout(stages, head, body, None).await
+}
+
+/// Run with every stage's timeout set to `timeout`, when given.
+async fn run_with_timeout(
+    stages: Vec<Arc<ScriptedStage>>,
+    head: HttpRequestPreflightInput,
+    body: &[u8],
+    timeout: Option<std::time::Duration>,
+) -> Run {
+    let (runner, mut described) = scripted_chain(stages).await;
+    for entry in described.iter_mut().filter(|_| timeout.is_some()) {
+        entry.timeout = timeout.unwrap();
+    }
     let preflight = runner
         .preflight_described_http_request(described, head)
         .await
@@ -769,6 +786,30 @@ async fn request_stages_follow_the_protocol_2_state_machine() {
             "{}",
             case.name
         );
+    }
+}
+
+/// A stage configured to take longer than the chain and body budgets gets
+/// its own timeout, at preflight and after reading the body.
+#[tokio::test(start_paused = true)]
+async fn a_long_stage_timeout_extends_the_chain_and_body_budgets() {
+    let timeout = HTTP_WHOLE_BODY_TIMEOUT * 2;
+    for (preflight, body) in [
+        (Preflight::Stall, Body::Unchanged),
+        (Preflight::Inspect(HttpBodyMode::WholeBody), Body::Stall),
+    ] {
+        let started = tokio::time::Instant::now();
+        let outcome = run_with_timeout(
+            vec![scripted("example/a", preflight, body)],
+            request_input(b"hello"),
+            b"hello",
+            Some(timeout),
+        )
+        .await;
+        assert!(!outcome.allowed);
+        assert!(outcome.reason.ends_with("timeout"), "{}", outcome.reason);
+        let elapsed = started.elapsed();
+        assert!(elapsed >= timeout && elapsed < timeout + MAX_MIDDLEWARE_CHAIN_TIMEOUT);
     }
 }
 
@@ -1041,7 +1082,7 @@ async fn failures_name_the_failed_stage_and_a_platform_code() {
         ),
         (
             Preflight::Stall,
-            MAX_MIDDLEWARE_CHAIN_TIMEOUT * 2,
+            MAX_MIDDLEWARE_CHAIN_TIMEOUT,
             HttpFailureCode::Timeout,
             Kind::ChainTimeout,
         ),

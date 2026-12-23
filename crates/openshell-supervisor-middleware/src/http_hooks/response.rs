@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: longer middleware timeouts.
 
 //! HTTP hook response middleware at `PRE_RETURN`.
 //!
@@ -40,8 +41,8 @@ use super::{has_content_coding, validate_head_input, validate_header_input};
 use crate::PlatformFailure;
 use crate::headers::HeaderAuthority;
 use crate::{
-    ChainRunner, DescribedChainEntry, HttpResponsePreflightInput, MAX_MIDDLEWARE_CHAIN_TIMEOUT,
-    MiddlewareDenial, ensure_chain_capacity,
+    ChainRunner, DescribedChainEntry, HttpResponsePreflightInput, MiddlewareDenial,
+    ensure_chain_capacity,
 };
 
 /// How the relay delivers one response.
@@ -337,7 +338,7 @@ impl ChainRunner {
         {
             return Ok(chain_failure(&described, input.headers, reason));
         }
-        let chain_deadline = Instant::now() + MAX_MIDDLEWARE_CHAIN_TIMEOUT;
+        let chain_deadline = Instant::now() + pipeline::chain_timeout(&described);
         let slot = if described.iter().any(DescribedChainEntry::is_resolved) {
             let Some(slot) = self.reserve_http_buffering_slot(chain_deadline).await else {
                 return Ok(capacity_exhausted(&described, input.headers));
