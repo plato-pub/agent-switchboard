@@ -187,6 +187,18 @@ check "POST /post gets the fake answer" \
 check "DELETE /delete is denied by the middleware" \
   "HTTP/1.1 403" "middleware_denied" "deletes_not_allowed" -- -X DELETE https://httpbin.org/delete
 
+# The fake file is a 1x1 PNG; httpbin.org's own /image/png is a larger picture.
+FAKE_PNG_SHA256=6b7fa434f92a8b80aab02d9bf1a12e49ffcae424e4013a1c4f68b67e3d2bbcd0
+download="$("${CLI[@]}" sandbox exec --name "$SANDBOX_NAME" --no-tty -- \
+  sh -c 'cd "$HOME" && curl -sS -OJ --max-time 30 https://httpbin.org/image/png && sha256sum fake.png' 2>&1 || true)"
+if grep -q "^$FAKE_PNG_SHA256  fake.png" <<<"$download"; then
+  echo "PASS GET /image/png downloads the fake file"
+else
+  echo "FAIL GET /image/png downloads the fake file"
+  sed 's/^/    /' <<<"$download"
+  FAILED=1
+fi
+
 echo "INFO middleware decisions:"
 grep -E '^(pass|fake|deny) ' "$LOGS/middleware.log" | sed 's/^/    /'
 

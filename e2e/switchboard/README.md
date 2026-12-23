@@ -13,18 +13,19 @@ refuses one, and lets the rest reach httpbin.org.
 | `GET /status/418` | passes it through | httpbin.org's `418 I'm a teapot` |
 | `GET /uuid` | answers it | `{"uuid": "00000000-0000-4000-8000-000000000000"}`; the real one is random |
 | `POST /post` | answers it | `201` with `{"order_id": "FAKE-0001", ...}` and `Set-Cookie: order=FAKE-0001`. The request never reaches httpbin.org |
+| `GET /image/png` | answers it | A file download: `curl -OJ` saves `fake.png`, a 1x1 PNG, instead of httpbin.org's picture. The test checks its SHA-256 |
 | `DELETE /delete` | denies it | `403 Forbidden` with `"error": "middleware_denied"` and the reason code `deletes_not_allowed`. The policy allows the call, so the middleware made the denial. The request never reaches httpbin.org |
 
 ## Files
 
-- [policy.yaml](policy.yaml): the sandbox policy. It allows the five calls and
+- [policy.yaml](policy.yaml): the sandbox policy. It allows the six calls and
   attaches the `fake-answers` middleware to `httpbin.org`.
 - [middleware.py](middleware.py): the middleware service. The `FAKE` table lists
   the requests it answers and their answers; the `DENY` table lists the requests
   it refuses and the reason code for each. It generates its gRPC code from
   [`proto/`](../../proto) when it starts.
 - [test.sh](test.sh): builds the gateway and CLI, starts the middleware, a
-  gateway, and a sandbox, runs the five calls, and checks the answers.
+  gateway, and a sandbox, runs the six calls, and checks the answers.
 
 ## Run
 

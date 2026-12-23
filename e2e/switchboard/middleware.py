@@ -15,6 +15,7 @@ Run with: uv run middleware.py --port 50051
 """
 
 import argparse
+import base64
 import importlib.resources
 import pathlib
 import sys
@@ -32,7 +33,7 @@ FAKE = {
     ("GET", "httpbin.org", "/uuid"): (
         200,
         {"content-type": "application/json"},
-        '{"uuid": "00000000-0000-4000-8000-000000000000"}\n',
+        b'{"uuid": "00000000-0000-4000-8000-000000000000"}\n',
     ),
     ("POST", "httpbin.org", "/post"): (
         201,
@@ -40,7 +41,19 @@ FAKE = {
             "content-type": "application/json",
             "set-cookie": "order=FAKE-0001; Path=/; Secure",
         },
-        '{"order_id": "FAKE-0001", "status": "accepted"}\n',
+        b'{"order_id": "FAKE-0001", "status": "accepted"}\n',
+    ),
+    # A file download: a 1x1 PNG in place of httpbin.org's picture.
+    ("GET", "httpbin.org", "/image/png"): (
+        200,
+        {
+            "content-type": "image/png",
+            "content-disposition": 'attachment; filename="fake.png"',
+        },
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+            "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        ),
     ),
 }
 
@@ -132,7 +145,7 @@ class FakeAnswers(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
                     respond=pb.HttpSuppliedResponse(
                         status_code=status,
                         headers=[pb.HttpHeader(name=n, value=v) for n, v in headers.items()],
-                        body=body.encode(),
+                        body=body,
                     )
                 )
             return

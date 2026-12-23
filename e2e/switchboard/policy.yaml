@@ -31,6 +31,9 @@ network_policies:
               method: GET
               path: /uuid
           - allow:
+              method: GET
+              path: /image/png
+          - allow:
               method: POST
               path: /post
           - allow:
