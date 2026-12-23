@@ -33,5 +33,8 @@ network_policies:
           - allow:
               method: POST
               path: /post
+          - allow:
+              method: DELETE
+              path: /delete
     binaries:
       - path: /usr/bin/curl

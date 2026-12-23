@@ -7,8 +7,9 @@
 """A small OpenShell middleware service that answers some requests with fake data.
 
 OpenShell calls it over gRPC for every request to a host the policy attaches it
-to. A request listed in FAKE gets the fake answer and never reaches its server;
-any other request continues to its server unchanged.
+to. A request listed in FAKE gets the fake answer, and one listed in DENY is
+refused; neither reaches its server. Any other request continues to its server
+unchanged.
 
 Run with: uv run middleware.py --port 50051
 """
@@ -41,6 +42,11 @@ FAKE = {
         },
         '{"order_id": "FAKE-0001", "status": "accepted"}\n',
     ),
+}
+
+# (method, host, path) -> reason code OpenShell returns with its 403
+DENY = {
+    ("DELETE", "httpbin.org", "/delete"): "deletes_not_allowed",
 }
 
 
@@ -102,16 +108,25 @@ class FakeAnswers(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
             if not event.HasField("preflight"):
                 continue
             target = event.preflight.request.target
-            fake = FAKE.get((target.method, target.host, target.path))
-            if fake is None:
-                print(f"pass {target.method} {target.host}{target.path}", flush=True)
+            key = (target.method, target.host, target.path)
+            request = f"{target.method} {target.host}{target.path}"
+            fake = FAKE.get(key)
+            if key in DENY:
+                print(f"deny {request}", flush=True)
+                yield pb.HttpRequestHookResult(
+                    deny=pb.HttpDenial(
+                        diagnostics=pb.MiddlewareDiagnostics(reason_code=DENY[key])
+                    )
+                )
+            elif fake is None:
+                print(f"pass {request}", flush=True)
                 yield pb.HttpRequestHookResult(
                     preflight_result=pb.HttpPreflightResult(
                         continue_without_body=pb.HttpContinue()
                     )
                 )
             else:
-                print(f"fake {target.method} {target.host}{target.path}", flush=True)
+                print(f"fake {request}", flush=True)
                 status, headers, body = fake
                 yield pb.HttpRequestHookResult(
                     respond=pb.HttpSuppliedResponse(

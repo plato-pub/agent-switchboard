@@ -184,9 +184,11 @@ check "GET /uuid gets the fake answer" \
 check "POST /post gets the fake answer" \
   "HTTP/1.1 201" "set-cookie: order=FAKE-0001" '"order_id": "FAKE-0001"' -- \
   -X POST -H 'content-type: application/json' -d '{"item":"book"}' https://httpbin.org/post
+check "DELETE /delete is denied by the middleware" \
+  "HTTP/1.1 403" "middleware_denied" "deletes_not_allowed" -- -X DELETE https://httpbin.org/delete
 
 echo "INFO middleware decisions:"
-grep -E '^(pass|fake) ' "$LOGS/middleware.log" | sed 's/^/    /'
+grep -E '^(pass|fake|deny) ' "$LOGS/middleware.log" | sed 's/^/    /'
 
 if [[ "$KEEP" -eq 1 ]]; then
   cat <<EOF

@@ -5,7 +5,7 @@
 A sandbox runs `curl` against `https://httpbin.org`. Every request to that host
 goes to a small gRPC middleware service, [middleware.py](middleware.py), before
 it leaves OpenShell. The service answers some requests itself with fake data and
-lets the rest reach httpbin.org.
+refuses one, and lets the rest reach httpbin.org.
 
 | Call from the sandbox | Middleware | The sandbox gets |
 |---|---|---|
@@ -13,16 +13,18 @@ lets the rest reach httpbin.org.
 | `GET /status/418` | passes it through | httpbin.org's `418 I'm a teapot` |
 | `GET /uuid` | answers it | `{"uuid": "00000000-0000-4000-8000-000000000000"}`; the real one is random |
 | `POST /post` | answers it | `201` with `{"order_id": "FAKE-0001", ...}` and `Set-Cookie: order=FAKE-0001`. The request never reaches httpbin.org |
+| `DELETE /delete` | denies it | `403 Forbidden` with `"error": "middleware_denied"` and the reason code `deletes_not_allowed`. The policy allows the call, so the middleware made the denial. The request never reaches httpbin.org |
 
 ## Files
 
-- [policy.yaml](policy.yaml): the sandbox policy. It allows the four calls and
+- [policy.yaml](policy.yaml): the sandbox policy. It allows the five calls and
   attaches the `fake-answers` middleware to `httpbin.org`.
 - [middleware.py](middleware.py): the middleware service. The `FAKE` table lists
-  the requests it answers and their answers. It generates its gRPC code from
+  the requests it answers and their answers; the `DENY` table lists the requests
+  it refuses and the reason code for each. It generates its gRPC code from
   [`proto/`](../../proto) when it starts.
 - [test.sh](test.sh): builds the gateway and CLI, starts the middleware, a
-  gateway, and a sandbox, runs the four calls, and checks the answers.
+  gateway, and a sandbox, runs the five calls, and checks the answers.
 
 ## Run
 
@@ -39,5 +41,5 @@ with `curl`. Set `E2E_SANDBOX_IMAGE` to use another image whose `curl` is at
 `/usr/bin/curl`. Alpine-based images, such as `curlimages/curl`, did not start
 as sandboxes in our runs. Run `test.sh --help` for the other settings.
 
-To fake another call, add it to `FAKE` in `middleware.py` and allow it in
-`policy.yaml`.
+To fake or deny another call, add it to `FAKE` or `DENY` in `middleware.py`
+and allow it in `policy.yaml`.
