@@ -24,33 +24,39 @@ refuses one, and lets the rest reach httpbin.org.
   the requests it answers and their answers; the `DENY` table lists the requests
   it refuses and the reason code for each. It generates its gRPC code from
   [`proto/`](../../proto) when it starts.
-- [install-prereqs.sh](install-prereqs.sh): installs what `test.sh` needs.
-- [test.sh](test.sh): builds the gateway and CLI, starts the middleware, a
-  gateway, and a sandbox, runs the six calls, and checks the answers.
+- [test.sh](test.sh): the command to run. It builds one image from this
+  checkout with [Containerfile](Containerfile) and runs it. Inside, Podman runs
+  the sandboxes, and [runner.sh](runner.sh) starts the middleware, a gateway,
+  and a sandbox through [checks.sh](checks.sh), which makes the six calls and
+  checks the answers.
+- [install-prereqs.sh](install-prereqs.sh) and [host.sh](host.sh): the
+  `test.sh --host` mode, which builds and runs on this machine instead.
 
 ## Run
 
-Install the prerequisites first, on macOS with Homebrew or on Debian/Ubuntu.
-The script installs Rust, `uv`, `mise` and the tools pinned in `mise.toml`, and
-`z3`, `jq` and `openssl`. With `--driver podman` it also installs and starts
-Podman. It builds the Docker or Podman compute driver from
-[ai-openshell/desktop](https://github.com/ai-openshell/desktop), and the Linux
-`openshell-sandbox` binary. It does not install Docker. `--check` only reports
-what is missing.
+The only requirement is a running Docker or Podman, with at least 4 GiB of
+memory: Docker Desktop or Docker Engine, or Podman (on macOS and Windows,
+`podman machine init && podman machine start`). On Windows, run it in WSL2.
 
 ```shell
-e2e/switchboard/install-prereqs.sh --check                   # report only
-e2e/switchboard/install-prereqs.sh                           # for Docker
-e2e/switchboard/install-prereqs.sh --driver podman           # for Podman
+e2e/switchboard/test.sh           # build, run the checks, clean up
+e2e/switchboard/test.sh --keep    # leave the stack running to try calls yourself
 ```
 
-Then run the example:
+The first run builds the gateway, CLI, supervisor, sandbox, and compute driver
+from source inside the image, which takes 20 to 40 minutes. Later runs reuse
+the build cache and take a minute or two. The pass-through calls need
+`https://httpbin.org` to be reachable from your network.
 
-```shell
-e2e/switchboard/test.sh                       # Docker
-E2E_DRIVER=podman e2e/switchboard/test.sh     # Podman
-e2e/switchboard/test.sh --keep                # keep the stack running afterwards
-```
+The image is `localhost/switchboard-e2e:latest`, and the volume
+`switchboard-e2e-storage` keeps the sandbox images between runs. To remove
+them, run `docker` or `podman` with `image rm localhost/switchboard-e2e:latest`
+and `volume rm switchboard-e2e-storage`.
+
+`test.sh --host` builds with Rust on this machine instead, which is faster when
+you change OpenShell's code. Install what it needs once with
+`e2e/switchboard/install-prereqs.sh` (macOS with Homebrew, or Debian/Ubuntu;
+`--check` reports without installing).
 
 The sandbox image is `buildpack-deps:bookworm-curl`, the official Debian image
 with `curl`. Set `E2E_SANDBOX_IMAGE` to use another image whose `curl` is at

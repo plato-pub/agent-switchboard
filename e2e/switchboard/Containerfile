@@ -1,0 +1,68 @@
+# syntax=docker/dockerfile:1
+# SPDX-License-Identifier: Apache-2.0
+
+# Everything the switchboard end-to-end example needs, built from this checkout:
+# the gateway, CLI, supervisor, and sandbox binaries, the Podman compute driver,
+# the fake-answers middleware, and Podman to run sandboxes inside this
+# container. test.sh builds and runs it; the build context is the repository
+# root.
+
+ARG RUST_VERSION=1.95.0
+ARG DEBIAN=trixie
+
+FROM docker.io/library/rust:${RUST_VERSION}-${DEBIAN} AS build
+ARG PROTOC_VERSION=29.6
+# The Docker and Podman compute drivers live in ai-openshell/desktop. This
+# commit is known to work with this checkout.
+ARG DESKTOP_COMMIT=cf15f84a01a9e0c27f1c012411979d288980ab1a
+# Parallel compile jobs. Each can take over 1 GiB, so keep this low on a
+# Docker Desktop or Podman machine VM with little memory.
+ARG BUILD_JOBS=2
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      clang cmake libclang-dev libz3-dev musl-tools pkg-config unzip \
+    && rm -rf /var/lib/apt/lists/*
+RUN case "$(uname -m)" in aarch64) arch=aarch_64 ;; *) arch="$(uname -m)" ;; esac \
+    && curl -fsSLo /tmp/protoc.zip \
+      "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-${arch}.zip" \
+    && unzip -q /tmp/protoc.zip -d /usr/local \
+    && rm /tmp/protoc.zip
+ENV PROTOC=/usr/local/bin/protoc CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+RUN mkdir /out
+
+# The driver first: it does not depend on this checkout, so the layer stays
+# cached while the checkout changes. desktop's rust-toolchain.toml selects its
+# own Rust version.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/desktop/target \
+    git clone --quiet https://github.com/ai-openshell/desktop /desktop-src \
+    && git -C /desktop-src checkout --quiet "$DESKTOP_COMMIT" \
+    && cd /desktop-src \
+    && CARGO_TARGET_DIR=/desktop/target cargo build -j "$BUILD_JOBS" -p openshell-driver-podman \
+    && cp /desktop/target/debug/openshell-driver-podman /out/
+
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    musl="$(uname -m)-unknown-linux-musl" \
+    && rustup target add "$musl" \
+    && cargo build -j "$BUILD_JOBS" -p openshell-gateway -p openshell-cli -p openshell-supervisor \
+    && cargo build -j "$BUILD_JOBS" -p openshell-sandbox --target "$musl" \
+    && cp target/debug/openshell-gateway target/debug/openshell target/debug/openshell-supervisor /out/ \
+    && cp "target/$musl/debug/openshell-sandbox" /out/
+
+FROM docker.io/library/debian:${DEBIAN}
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      aardvark-dns ca-certificates curl fuse-overlayfs iproute2 iptables jq libz3-4 \
+      netavark openssl passt podman python3 python3-venv uidmap \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/middleware \
+    && /opt/middleware/bin/pip install --quiet --no-cache-dir "grpcio>=1.66" "grpcio-tools>=1.66"
+# Podman inside a container: plain cgroupfs, file-based events, and its storage
+# on the volume test.sh mounts at /var/lib/containers.
+RUN printf '[engine]\ncgroup_manager="cgroupfs"\nevents_logger="file"\n' \
+      >/etc/containers/containers.conf
+COPY --from=build /out/ /opt/switchboard/bin/
+COPY proto/ /opt/switchboard/proto/
+COPY e2e/switchboard/ /opt/switchboard/e2e/switchboard/
+ENTRYPOINT ["/opt/switchboard/e2e/switchboard/runner.sh"]

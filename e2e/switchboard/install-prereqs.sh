@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 
-# Installs what e2e/switchboard/test.sh needs, on macOS (Homebrew) or
+# Installs what e2e/switchboard/test.sh --host needs, on macOS (Homebrew) or
 # Debian/Ubuntu (apt). Safe to run again: each step skips what is present.
 # Run with --help for options.
 
@@ -20,7 +20,7 @@ usage() {
   cat <<EOF
 usage: $0 [--driver docker|podman] [--check]
 
-  --driver   Container engine test.sh will use (default: \$E2E_DRIVER or docker).
+  --driver   Container engine test.sh --host will use (default: \$E2E_DRIVER or docker).
   --check    Only report what is missing; install nothing.
 
 Installs: system packages (z3, pkg-config, jq, openssl, git, uv, mise), Rust
@@ -166,5 +166,5 @@ fi
 cat <<EOF
 
 Ready. Run the example with:
-  E2E_DRIVER=$DRIVER e2e/switchboard/test.sh
+  E2E_DRIVER=$DRIVER e2e/switchboard/test.sh --host
 EOF
