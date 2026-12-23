@@ -115,7 +115,7 @@ cd "$ROOT"
 mise_ready() { [[ -z "$(mise ls --current --missing 2>/dev/null)" ]] && mise which protoc; }
 if need "mise tools from mise.toml" mise_ready; then
   mise trust "$ROOT"
-  mise install
+  mise install --locked
 fi
 
 # 4. The container engine.
