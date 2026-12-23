@@ -128,7 +128,8 @@ if [[ "$DRIVER" == docker ]]; then
   fi
 elif [[ "$(uname -s)" == Darwin ]]; then
   if need "a running podman machine" podman info; then
-    podman machine list --format '{{.Name}}' | grep -q . || podman machine init
+    # test.sh needs at least 4 GiB to build its image.
+    podman machine list --format '{{.Name}}' | grep -q . || podman machine init --memory 4096
     podman machine start
   fi
 fi

@@ -34,9 +34,15 @@ refuses one, and lets the rest reach httpbin.org.
 
 ## Run
 
-The only requirement is a running Docker or Podman, with at least 4 GiB of
-memory: Docker Desktop or Docker Engine, or Podman (on macOS and Windows,
-`podman machine init && podman machine start`). On Windows, run it in WSL2.
+The only requirement is a running Docker or Podman with at least 4 GiB of
+memory: Docker Desktop or Docker Engine, or Podman. On Windows, run it in WSL2.
+With Podman on macOS or Windows, create the machine with enough memory:
+
+```shell
+podman machine init --memory 4096 && podman machine start
+# or, for a machine that already exists:
+podman machine stop && podman machine set --memory 4096 && podman machine start
+```
 
 ```shell
 e2e/switchboard/test.sh           # build, run the checks, clean up
@@ -44,9 +50,12 @@ e2e/switchboard/test.sh --keep    # leave the stack running to try calls yoursel
 ```
 
 The first run builds the gateway, CLI, supervisor, sandbox, and compute driver
-from source inside the image, which takes 20 to 40 minutes. Later runs reuse
-the build cache and take a minute or two. The pass-through calls need
-`https://httpbin.org` to be reachable from your network.
+from source inside the image, which takes 30 minutes or more on a 4 GiB
+machine. Later runs reuse the build cache and take a minute or two. The
+pass-through calls need `https://httpbin.org` to be reachable from your
+network. The container runs privileged, because Podman inside it runs the
+sandboxes. When a check fails, `test.sh` prints the folder on this machine
+that holds the logs.
 
 The image is `localhost/switchboard-e2e:latest`, and the volume
 `switchboard-e2e-storage` keeps the sandbox images between runs. To remove

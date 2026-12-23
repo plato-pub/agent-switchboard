@@ -17,6 +17,7 @@
 #   DRIVER_CONFIG      optional extra lines for the driver's gateway.toml table
 #   E2E_SANDBOX_IMAGE  optional sandbox image with curl at /usr/bin/curl
 #   KEEP               1 leaves the stack running after the checks
+#   E2E_LOGS           optional log directory; E2E_HOST_LOGS is its name to print
 #   EXEC_PREFIX        optional command that reaches this shell, for the hint
 #                      KEEP prints, such as "podman exec <container>"
 
@@ -30,7 +31,7 @@ SANDBOX_IMAGE="${E2E_SANDBOX_IMAGE:-docker.io/library/buildpack-deps:bookworm-cu
 RUN_ID="switchboard-e2e-$$-$RANDOM"
 SANDBOX_NAME="sb-$$-$RANDOM"
 TMP="$(mktemp -d)"
-LOGS="$TMP/logs"
+LOGS="${E2E_LOGS:-$TMP/logs}"
 mkdir -p "$LOGS" "$TMP/jwt"
 [[ "$HOST" != 127.* ]] || { echo "HOST must not be a loopback address" >&2; exit 1; }
 
@@ -49,7 +50,11 @@ cleanup() {
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
-  if [[ "$status" -eq 0 ]]; then rm -rf "$TMP"; else echo "logs retained in $LOGS" >&2; fi
+  if [[ "$status" -eq 0 ]]; then
+    rm -rf "$TMP"
+  else
+    echo "logs retained in ${E2E_HOST_LOGS:-$LOGS}" >&2
+  fi
   exit "$status"
 }
 trap cleanup EXIT

@@ -31,9 +31,10 @@ Environment:
   E2E_SANDBOX_IMAGE  Sandbox image with curl at /usr/bin/curl (default
                      docker.io/library/buildpack-deps:bookworm-curl).
 
-The first run builds everything from source, which takes 20-40 minutes and
-needs about 4 GiB of memory for the container engine. Later runs reuse the
-build cache.
+The first run builds everything from source, which takes 30 minutes or more
+with 4 GiB of memory for the container engine. Later runs reuse the build
+cache. The container runs privileged, because Podman inside it runs the
+sandboxes.
 EOF
 }
 
@@ -64,7 +65,7 @@ FAIL no running container engine. Install and start one of:
   Docker Desktop (macOS, Windows with WSL2)  https://docs.docker.com/desktop/
   Docker Engine (Linux)                      https://docs.docker.com/engine/install/
   Podman                                     https://podman.io/docs/installation
-       on macOS or Windows also run: podman machine init && podman machine start
+       on macOS or Windows also run: podman machine init --memory 4096 && podman machine start
 EOF
   exit 1
 }
@@ -102,10 +103,15 @@ if [[ -z "${E2E_IMAGE:-}" ]]; then
 fi
 
 NAME="switchboard-e2e-$$"
+# The container is removed when it exits; keep its logs on this machine.
+LOGS="$(mktemp -d "${TMPDIR:-/tmp}/switchboard-e2e.XXXXXX")"
 tty=()
 [[ "$KEEP" -eq 1 && -t 0 ]] && tty=(-it)
-exec "$ENGINE" run --rm --name "$NAME" ${tty[@]+"${tty[@]}"} --privileged \
-  -v "$VOLUME:/var/lib/containers" \
+status=0
+"$ENGINE" run --rm --name "$NAME" ${tty[@]+"${tty[@]}"} --privileged \
+  -v "$VOLUME:/var/lib/containers" -v "$LOGS:/logs" -e E2E_LOGS=/logs -e E2E_HOST_LOGS="$LOGS" \
   -e KEEP="$KEEP" -e EXEC_PREFIX="$ENGINE exec $NAME" \
   ${E2E_SANDBOX_IMAGE:+-e E2E_SANDBOX_IMAGE="$E2E_SANDBOX_IMAGE"} \
-  "$IMAGE"
+  "$IMAGE" || status=$?
+[[ "$status" -eq 0 ]] && rm -rf "$LOGS"
+exit "$status"
