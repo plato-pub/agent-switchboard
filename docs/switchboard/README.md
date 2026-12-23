@@ -61,8 +61,10 @@ to the sandbox. Hosts without middleware keep today's behavior.
 - Done: the service can supply the answer. It can do this before or after reading
   the request body, and OpenShell then forwards nothing to the original server.
   The answer can set any header an app server would, such as cookies.
-- Not done: OpenShell still connects to the original server before it calls the
-  service, and the 30-second limit still applies.
+- Done: OpenShell connects to the original server only when it forwards a
+  request, and the service can take up to 300 seconds to answer.
+- Not done: a host name that does not resolve fails in the sandbox, before the
+  service sees the request.
 
 ## How to test
 
