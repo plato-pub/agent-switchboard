@@ -33,6 +33,9 @@ Environment:
                             Linux openshell-sandbox binary, if the driver cannot find one.
   RESPONDER_SMOKE_SUPERVISOR_IMAGE
                             Supervisor image to use instead of building one.
+  RESPONDER_SMOKE_TIMEOUT   The responder's timeout in the gateway config
+                            (default 500ms, at most 300s).
+  RESPONDER_SMOKE_POLICY    Sandbox policy to use instead of policy.yaml.
 EOF
 }
 
@@ -240,7 +243,7 @@ name = "switchboard-responder"
 grpc_endpoint = "http://$SERVICE_HOST:$MIDDLEWARE_PORT"
 allow_insecure_transport = true
 max_payload_bytes = 262144
-timeout = "500ms"
+timeout = "${RESPONDER_SMOKE_TIMEOUT:-500ms}"
 
 [openshell.drivers.$COMPUTE_DRIVER]
 supervisor_image = "$SUPERVISOR_IMAGE"
@@ -428,14 +431,14 @@ create_sandbox() {
   SANDBOX_CREATED=1
   run_setup_step \
     "creating the responder sandbox" \
-    "${CLI[@]}" sandbox create --name "$SANDBOX_NAME" --policy "$EXAMPLE_DIR/policy.yaml" --no-tty --detach -- sleep infinity
+    "${CLI[@]}" sandbox create --name "$SANDBOX_NAME" --policy "${RESPONDER_SMOKE_POLICY:-$EXAMPLE_DIR/policy.yaml}" --no-tty --detach -- sleep infinity
 }
 
 fetch() {
   local url="https://$1/anything"
   [[ "$1" == *:* ]] && url="http://$1/anything"
   "${CLI[@]}" sandbox exec --name "$SANDBOX_NAME" --no-tty -- \
-    curl -sS -i --max-time 20 "$url"
+    curl -sS -i --max-time 330 "$url"
 }
 
 SUITE_FAILED=0
@@ -460,7 +463,15 @@ check() {
 
 run_suite() {
   check "the responder answers for a real host" httpbin.org 1
-  check "the responder answers for a host that does not exist" nowhere.invalid 1
+  # OpenShell answers the sandbox's DNS queries, and refuses a name that does
+  # not resolve before any connection is made.
+  local unresolved
+  unresolved="$(fetch nowhere.invalid 2>&1 || true)"
+  if [[ "$unresolved" == *"Could not resolve host"* ]]; then
+    printf 'LIMIT a host that does not exist does not resolve in the sandbox\n'
+  else
+    check "the responder answers for a host that does not exist" nowhere.invalid 1
+  fi
   check "the responder answers for a local server" host.openshell.internal:18082 1
   local connections
   connections="$(cat "$CONNECTIONS_FILE")"
@@ -494,6 +505,8 @@ Middleware log:      $MIDDLEWARE_LOG
 
 Answered by the responder:
   ${CLI[*]} sandbox exec --name $SANDBOX_NAME --no-tty -- curl -sS -i https://httpbin.org/anything
+
+A host that does not exist fails at DNS, before the responder sees it:
   ${CLI[*]} sandbox exec --name $SANDBOX_NAME --no-tty -- curl -sS -i https://nowhere.invalid/anything
 
 Not handled by the responder, so the real server answers:

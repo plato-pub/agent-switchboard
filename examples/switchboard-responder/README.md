@@ -32,13 +32,16 @@ examples/switchboard-responder/smoke.sh          # keep running; prints curl com
 examples/switchboard-responder/smoke.sh --test   # run the checks, then stop
 ```
 
-It runs `curl -i https://<host>/anything` in the sandbox for three hosts:
+It runs `curl -i https://<host>/anything` in the sandbox for these hosts:
 
 | Host | Expected |
 |---|---|
 | `httpbin.org` | The responder's answer |
-| `nowhere.invalid` | The responder's answer, although the host does not exist |
+| `nowhere.invalid` | A DNS error: OpenShell answers the sandbox's DNS queries and refuses a name that does not resolve |
+| `host.openshell.internal:18082` | The responder's answer. A local server the script starts on that port counts connections and must receive none |
 | `httpbingo.org` | The real server's answer: the host is outside the responder's selector |
 
-Set `RESPONDER_SMOKE_DRIVER=podman` to use Podman instead of Docker. Run
+Set `RESPONDER_SMOKE_DRIVER=podman` to use Podman instead of Docker. To try an
+answer slower than 30 seconds, set `RESPONDER_SMOKE_TIMEOUT=60s` and point
+`RESPONDER_SMOKE_POLICY` at a copy of the policy with `delay_seconds: 45`. Run
 `smoke.sh --help` for the other settings.
