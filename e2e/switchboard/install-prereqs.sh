@@ -142,7 +142,14 @@ if need "$DRIVER_BIN" test -x "$TARGET/$DRIVER_BIN"; then
   fi
   git -C "$DESKTOP_DIR" fetch --quiet origin "$DESKTOP_COMMIT"
   git -C "$DESKTOP_DIR" checkout --quiet "$DESKTOP_COMMIT"
-  mise exec -- cargo build --manifest-path "$DESKTOP_DIR/Cargo.toml" -p "$DRIVER_BIN"
+  # Build with the Rust version desktop's rust-toolchain.toml pins, which
+  # rustup reads from the current directory. mise sets RUSTUP_TOOLCHAIN to
+  # this repository's version, so leave it out.
+  (
+    cd "$DESKTOP_DIR"
+    PROTOC="$(mise which protoc 2>/dev/null || command -v protoc || true)"
+    env -u RUSTUP_TOOLCHAIN ${PROTOC:+PROTOC="$PROTOC"} cargo build -p "$DRIVER_BIN"
+  )
   mkdir -p "$TARGET"
   ln -sf "$DESKTOP_DIR/target/debug/$DRIVER_BIN" "$TARGET/$DRIVER_BIN"
 fi
