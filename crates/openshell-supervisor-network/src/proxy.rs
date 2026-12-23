@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
+// Modified by openshell-switchboard contributors, 2026: supplied HTTP responses, deferred upstream connect.
 
 //! HTTP CONNECT proxy with OPA policy evaluation and process-identity binding.
 
 pub(crate) mod destination;
 mod egress;
 mod relay;
+pub(crate) mod upstream;
 #[cfg(test)]
 pub(crate) use relay::relay_inspected_http_stream_for_test;
 #[cfg(test)]
@@ -2122,6 +2123,14 @@ fn middleware_uninspectable_gate(
     Ok(crate::l7::middleware::uninspectable_traffic_gate(&chain))
 }
 
+/// Whether middleware is attached to the connection's endpoint.
+fn has_middleware(network_engine: &PolicyEngine, ctx: &crate::l7::relay::L7EvalContext) -> bool {
+    let input = crate::l7::middleware::middleware_network_input(ctx);
+    network_engine
+        .query_middleware_chain_with_generation(&input)
+        .is_ok_and(|(chain, _)| !chain.is_empty())
+}
+
 async fn peek_tunnel_protocol<C>(client: &mut C) -> Result<Option<TunnelProtocol>>
 where
     C: tokio::io::AsyncBufRead + Unpin,
@@ -3505,53 +3514,69 @@ async fn handle_mediated_connection(
         }
     }
 
-    let dial_span = egress::dial_span(&connect_span);
-    let upstream_result = tokio::select! {
-        result = dial_upstream(&upstream_proxy, &host_lc, &raw_host_lc, port, connector.addrs())
-            .instrument(dial_span.clone()) => Some(result),
-        () = connect_generation_guard.wait_until_stale() => None,
-    };
-    let Some(upstream_result) = upstream_result else {
-        reject_stale_connect_policy(
-            &mut client,
-            &host_lc,
+    // Middleware can answer a request itself. On a route with middleware,
+    // dial the original server only when the relay first forwards to it.
+    let upstream = if !effective_tls_skip && has_middleware(&network_engine, &ctx) {
+        UpstreamDial::Deferred(deferred_dial(
+            Arc::clone(&upstream_proxy),
+            host_lc.clone(),
+            raw_host_lc.clone(),
             port,
-            activity_tx.as_ref(),
-            decision.provenance(),
-            miette::miette!(
-                "policy changed while CONNECT was dialing upstream \
-                 [captured_generation:{} current_generation:{}]",
-                connect_generation_guard.captured_generation(),
-                connect_generation_guard.current_generation(),
-            ),
-        )
-        .await?;
-        return Ok(());
-    };
-    let mut upstream = match upstream_result {
-        Ok(upstream) => upstream,
-        Err(error) => {
-            egress::mark_error(&dial_span);
-            if let Some(observer) = connect_endpoint_observer.as_ref() {
-                observer.observe(EndpointResult::TransportFailed);
+            connector.addrs().to_vec(),
+            connect_generation_guard.clone(),
+            connect_endpoint_observer.clone(),
+            egress::dial_span(&connect_span),
+        ))
+    } else {
+        let dial_span = egress::dial_span(&connect_span);
+        let upstream_result = tokio::select! {
+            result = dial_upstream(&upstream_proxy, &host_lc, &raw_host_lc, port, connector.addrs())
+                .instrument(dial_span.clone()) => Some(result),
+            () = connect_generation_guard.wait_until_stale() => None,
+        };
+        let Some(upstream_result) = upstream_result else {
+            reject_stale_connect_policy(
+                &mut client,
+                &host_lc,
+                port,
+                activity_tx.as_ref(),
+                decision.provenance(),
+                miette::miette!(
+                    "policy changed while CONNECT was dialing upstream \
+                     [captured_generation:{} current_generation:{}]",
+                    connect_generation_guard.captured_generation(),
+                    connect_generation_guard.current_generation(),
+                ),
+            )
+            .await?;
+            return Ok(());
+        };
+        let upstream = match upstream_result {
+            Ok(upstream) => upstream,
+            Err(error) => {
+                egress::mark_error(&dial_span);
+                if let Some(observer) = connect_endpoint_observer.as_ref() {
+                    observer.observe(EndpointResult::TransportFailed);
+                }
+                return Err(error).into_diagnostic();
             }
-            return Err(error).into_diagnostic();
+        };
+        if let Err(error) = connect_generation_guard.ensure_current() {
+            reject_stale_connect_policy(
+                &mut client,
+                &host_lc,
+                port,
+                activity_tx.as_ref(),
+                decision.provenance(),
+                error,
+            )
+            .await?;
+            return Ok(());
         }
-    };
-    if let Err(error) = connect_generation_guard.ensure_current() {
-        reject_stale_connect_policy(
-            &mut client,
-            &host_lc,
-            port,
-            activity_tx.as_ref(),
-            decision.provenance(),
-            error,
-        )
-        .await?;
-        return Ok(());
-    }
 
-    drop(dial_span);
+        drop(dial_span);
+        UpstreamDial::Dialed(upstream)
+    };
     drop(connect_span);
 
     respond(&mut client, b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
@@ -3585,6 +3610,7 @@ async fn handle_mediated_connection(
         else {
             return Ok(());
         };
+        let mut upstream = upstream.connect().await.into_diagnostic()?;
         relay::relay_tcp(
             &mut client,
             &mut upstream,
@@ -3618,27 +3644,40 @@ async fn handle_mediated_connection(
                         return Err(error);
                     }
                 };
-            let mut tls_upstream = match crate::l7::tls::tls_connect_upstream(
-                upstream,
-                &host_lc,
-                tls.upstream_config(),
-            )
-            .await
-            {
-                Ok(upstream) => upstream,
-                Err(error) => {
-                    if let Some(observer) = connect_endpoint_observer.as_ref() {
-                        observer.observe(EndpointResult::TlsFailed);
+            let mut tls_upstream = match upstream {
+                UpstreamDial::Dialed(upstream) => {
+                    match crate::l7::tls::tls_connect_upstream(
+                        upstream,
+                        &host_lc,
+                        tls.upstream_config(),
+                    )
+                    .await
+                    {
+                        Ok(upstream) => upstream::Upstream::connected(upstream),
+                        Err(error) => {
+                            report_upstream_tls_failure(
+                                connect_endpoint_observer.as_ref(),
+                                &host_lc,
+                                port,
+                            );
+                            return Err(error);
+                        }
                     }
-                    let event = NetworkActivityBuilder::new(openshell_ocsf::ctx::ctx())
-                        .activity(ActivityId::Fail)
-                        .severity(SeverityId::Low)
-                        .status(StatusId::Failure)
-                        .dst_endpoint(Endpoint::from_domain(&host_lc, port))
-                        .message("Upstream TLS establishment failed")
-                        .build();
-                    egress_emit!(event);
-                    return Err(error);
+                }
+                UpstreamDial::Deferred(dial) => {
+                    let (host, config, observer) = (
+                        host_lc.clone(),
+                        Arc::clone(tls.upstream_config()),
+                        connect_endpoint_observer.clone(),
+                    );
+                    upstream::Upstream::deferred(async move {
+                        crate::l7::tls::tls_connect_upstream(dial.await?, &host, &config)
+                            .await
+                            .map_err(|error| {
+                                report_upstream_tls_failure(observer.as_ref(), &host, port);
+                                std::io::Error::other(error.to_string())
+                            })
+                    })
                 }
             };
             let tls_result = async {
@@ -3718,6 +3757,10 @@ async fn handle_mediated_connection(
             relay::prepare_http_relay(l7_route, &network_engine, &decision, &ctx)
         else {
             return Ok(());
+        };
+        let mut upstream = match upstream {
+            UpstreamDial::Dialed(upstream) => upstream::Upstream::connected(upstream),
+            UpstreamDial::Deferred(dial) => upstream::Upstream::deferred(dial),
         };
         if let Err(e) = relay::relay_http_stream(&mut client, &mut upstream, relay_context).await {
             if is_benign_relay_error(&e) {
@@ -3803,6 +3846,7 @@ async fn handle_mediated_connection(
         else {
             return Ok(());
         };
+        let mut upstream = upstream.connect().await.into_diagnostic()?;
         relay::relay_tcp(
             &mut client,
             &mut upstream,
@@ -5031,6 +5075,77 @@ fn validate_declared_endpoint_resolved_addrs(
     }
 
     Ok(())
+}
+
+/// The upstream connection of a mediated connection.
+enum UpstreamDial {
+    Dialed(upstream_proxy::PrefixedStream),
+    /// Dialed when the relay first forwards to the upstream.
+    Deferred(DeferredDial),
+}
+
+type DeferredDial =
+    Pin<Box<dyn Future<Output = std::io::Result<upstream_proxy::PrefixedStream>> + Send>>;
+
+impl UpstreamDial {
+    async fn connect(self) -> std::io::Result<upstream_proxy::PrefixedStream> {
+        match self {
+            Self::Dialed(upstream) => Ok(upstream),
+            Self::Deferred(dial) => dial.await,
+        }
+    }
+}
+
+/// Dial the upstream later, with the checks the eager dial makes. A failure
+/// reaches the relay as a write error, which it answers with a 502.
+#[allow(clippy::too_many_arguments)]
+fn deferred_dial(
+    upstream_proxy: Arc<Option<UpstreamProxyConfig>>,
+    host_lc: String,
+    raw_host_lc: String,
+    port: u16,
+    addrs: Vec<SocketAddr>,
+    guard: PolicyGenerationGuard,
+    observer: Option<crate::l7::EndpointObserver>,
+    dial_span: tracing::Span,
+) -> DeferredDial {
+    Box::pin(async move {
+        let result = tokio::select! {
+            result = dial_upstream(&upstream_proxy, &host_lc, &raw_host_lc, port, &addrs)
+                .instrument(dial_span.clone()) => result,
+            () = guard.wait_until_stale() => Err(std::io::Error::other(
+                "policy changed while dialing upstream",
+            )),
+        };
+        let upstream = result.inspect_err(|_| {
+            egress::mark_error(&dial_span);
+            if let Some(observer) = &observer {
+                observer.observe(EndpointResult::TransportFailed);
+            }
+        })?;
+        guard
+            .ensure_current()
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        Ok(upstream)
+    })
+}
+
+fn report_upstream_tls_failure(
+    observer: Option<&crate::l7::EndpointObserver>,
+    host: &str,
+    port: u16,
+) {
+    if let Some(observer) = observer {
+        observer.observe(EndpointResult::TlsFailed);
+    }
+    let event = NetworkActivityBuilder::new(openshell_ocsf::ctx::ctx())
+        .activity(ActivityId::Fail)
+        .severity(SeverityId::Low)
+        .status(StatusId::Failure)
+        .dst_endpoint(Endpoint::from_domain(host, port))
+        .message("Upstream TLS establishment failed")
+        .build();
+    egress_emit!(event);
 }
 
 /// Dial a validated upstream destination for a TLS (CONNECT) tunnel.

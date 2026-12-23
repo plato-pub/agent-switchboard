@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
+// Modified by openshell-switchboard contributors, 2026: deferred upstream connect.
 
 //! TLS termination for HTTPS L7 inspection.
 //!
@@ -258,11 +259,11 @@ where
 /// Connect TLS to an upstream server, verifying against the configured CA roots.
 ///
 /// Returns a TLS stream for re-encrypted upstream communication.
-pub async fn tls_connect_upstream(
-    upstream: impl AsyncRead + AsyncWrite + Unpin + Send,
+pub async fn tls_connect_upstream<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    upstream: S,
     hostname: &str,
     client_config: &Arc<ClientConfig>,
-) -> Result<impl AsyncRead + AsyncWrite + Unpin + Send> {
+) -> Result<tokio_rustls::client::TlsStream<S>> {
     let connector = TlsConnector::from(Arc::clone(client_config));
     let server_name = ServerName::try_from(hostname.to_string()).into_diagnostic()?;
     let tls_stream = connector

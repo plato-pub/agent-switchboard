@@ -3,9 +3,9 @@
 //! A middleware service answers a request itself, in place of the original
 //! server.
 //!
-//! These tests hand the relay an upstream that is already connected. They
-//! prove that `OpenShell` does not forward the request, not that it never
-//! connects to the original server.
+//! The relay gets the deferred upstream that `OpenShell` uses on routes with
+//! middleware, so these tests also show when it connects to the original
+//! server.
 
 use super::{L7EvalContext, relay_rest};
 use crate::l7::middleware::request_middleware_events;
@@ -15,13 +15,15 @@ use openshell_core::middleware::{
     HttpRequestHookResultStream, HttpRequestView, InProcessMiddleware,
 };
 use openshell_core::proto::{
-    HttpHeader, HttpInspect, HttpPreflightResult, HttpRequestHookEvent, HttpRequestHookResult,
-    HttpRequestResult, HttpSuppliedResponse, HttpWholeBodyMode, MiddlewareBinding,
-    MiddlewareManifest, SupervisorMiddlewareOperation, SupervisorMiddlewarePhase, http_inspect,
-    http_preflight_result, http_request_hook_event, http_request_hook_result,
+    HttpContinue, HttpHeader, HttpInspect, HttpPreflightResult, HttpRequestHookEvent,
+    HttpRequestHookResult, HttpRequestResult, HttpSuppliedResponse, HttpWholeBodyMode,
+    MiddlewareBinding, MiddlewareManifest, SupervisorMiddlewareOperation,
+    SupervisorMiddlewarePhase, http_inspect, http_preflight_result, http_request_hook_event,
+    http_request_hook_result,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -70,6 +72,8 @@ network_policies:
 enum AnswerAt {
     Preflight,
     WholeBody,
+    /// The service lets the request through.
+    Never,
 }
 
 /// Answers every request with `response`. After reading the body, it
@@ -150,6 +154,14 @@ impl InProcessMiddleware for AnsweringStage {
                         tokio::time::sleep(delay).await;
                         http_request_hook_result::Result::Respond(response.clone())
                     }
+                    (Some(http_request_hook_event::Event::Preflight(_)), AnswerAt::Never) => {
+                        http_request_hook_result::Result::PreflightResult(HttpPreflightResult {
+                            decision: Some(http_preflight_result::Decision::ContinueWithoutBody(
+                                HttpContinue {},
+                            )),
+                            ..Default::default()
+                        })
+                    }
                     (Some(http_request_hook_event::Event::Preflight(_)), AnswerAt::WholeBody) => {
                         http_request_hook_result::Result::PreflightResult(HttpPreflightResult {
                             decision: Some(http_preflight_result::Decision::Inspect(HttpInspect {
@@ -185,14 +197,14 @@ impl InProcessMiddleware for AnsweringStage {
 
 const POST: &[u8] = b"POST /v1/items HTTP/1.1\r\nHost: api.example.test\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello";
 
-/// Send one POST through the relay. Returns what the sandbox received and
-/// what the original server received.
+/// Send one POST through the relay. Returns what the sandbox received and,
+/// if the relay connected to the original server, what that server received.
 async fn exchange(
     middleware: &str,
     at: AnswerAt,
     response: HttpSuppliedResponse,
-) -> (String, Vec<u8>) {
-    exchange_request(POST, middleware, at, response, Duration::ZERO).await
+) -> (String, Option<Vec<u8>>) {
+    exchange_request(POST, middleware, at, response, Duration::ZERO, true).await
 }
 
 async fn exchange_request(
@@ -201,7 +213,8 @@ async fn exchange_request(
     at: AnswerAt,
     response: HttpSuppliedResponse,
     delay: Duration,
-) -> (String, Vec<u8>) {
+    reachable: bool,
+) -> (String, Option<Vec<u8>>) {
     let data = format!("{middleware}{POLICIES}");
     let engine = OpaEngine::from_strings(POLICY, &data).expect("test policy");
     engine.set_middleware_runner_for_tests(openshell_supervisor_middleware::ChainRunner::new(
@@ -236,7 +249,18 @@ async fn exchange_request(
         ..Default::default()
     };
     let (mut app, mut relay_client) = tokio::io::duplex(8192);
-    let (mut relay_upstream, mut original_server) = tokio::io::duplex(8192);
+    let (server_side, mut original_server) = tokio::io::duplex(8192);
+    let connected = Arc::new(AtomicBool::new(false));
+    let mut relay_upstream = crate::proxy::upstream::Upstream::deferred({
+        let connected = Arc::clone(&connected);
+        async move {
+            if !reachable {
+                return Err(std::io::ErrorKind::ConnectionRefused.into());
+            }
+            connected.store(true, Ordering::SeqCst);
+            Ok(server_side)
+        }
+    });
     let relay = tokio::spawn(async move {
         relay_rest(
             &config,
@@ -259,18 +283,17 @@ async fn exchange_request(
             .expect("read forwarded bytes");
         (
             String::from_utf8(response).expect("UTF-8 response"),
-            forwarded,
+            connected.load(Ordering::SeqCst).then_some(forwarded),
         )
     })
     .await
     .expect("exchange stalled")
 }
 
-fn assert_answered(response: &str, forwarded: &[u8], body: &str) {
-    assert!(
-        forwarded.is_empty(),
-        "the original server received the request: {}",
-        String::from_utf8_lossy(forwarded)
+fn assert_answered(response: &str, forwarded: Option<&[u8]>, body: &str) {
+    assert_eq!(
+        forwarded, None,
+        "the relay connected to the original server"
     );
     let (head, received) = response.split_once("\r\n\r\n").expect("response head");
     let head = head.to_ascii_lowercase();
@@ -293,7 +316,7 @@ async fn service_answers_after_reading_the_request_body() {
     for middleware in [MIDDLEWARE.to_string(), format!("{MIDDLEWARE}{LATER_STAGE}")] {
         let (response, forwarded) =
             exchange(&middleware, AnswerAt::WholeBody, answer(b"answered: ")).await;
-        assert_answered(&response, &forwarded, "answered: hello");
+        assert_answered(&response, forwarded.as_deref(), "answered: hello");
     }
 }
 
@@ -305,7 +328,7 @@ async fn service_answers_at_preflight() {
         answer(b"answered at preflight"),
     )
     .await;
-    assert_answered(&response, &forwarded, "answered at preflight");
+    assert_answered(&response, forwarded.as_deref(), "answered at preflight");
 }
 
 #[tokio::test]
@@ -321,9 +344,13 @@ async fn answer_to_head_states_the_full_length() {
         AnswerAt::Preflight,
         response,
         Duration::ZERO,
+        true,
     )
     .await;
-    assert!(forwarded.is_empty(), "the original server was reached");
+    assert_eq!(
+        forwarded, None,
+        "the relay connected to the original server"
+    );
     let (head, body) = response.split_once("\r\n\r\n").expect("response head");
     let head = head.to_ascii_lowercase();
     assert!(head.starts_with("http/1.1 201 "), "{response}");
@@ -343,14 +370,37 @@ async fn time_allowed_to_answer() {
         (AnswerAt::WholeBody, Duration::from_millis(600), false),
     ] {
         let (response, forwarded) =
-            exchange_request(POST, MIDDLEWARE, at, answer(b""), delay).await;
-        assert!(forwarded.is_empty(), "the original server was reached");
+            exchange_request(POST, MIDDLEWARE, at, answer(b""), delay, true).await;
+        assert_eq!(
+            forwarded, None,
+            "the relay connected to the original server"
+        );
         assert_eq!(
             response.starts_with("HTTP/1.1 201 "),
             answered,
             "{delay:?}: {response}"
         );
     }
+}
+
+/// A request the service lets through dials the original server. When that
+/// fails, the sandbox gets a 502.
+#[tokio::test]
+async fn unreachable_server_answers_a_forwarded_request_with_bad_gateway() {
+    let (response, forwarded) = exchange_request(
+        POST,
+        MIDDLEWARE,
+        AnswerAt::Never,
+        answer(b""),
+        Duration::ZERO,
+        false,
+    )
+    .await;
+    assert_eq!(forwarded, None);
+    assert!(
+        response.starts_with("HTTP/1.1 502 Bad Gateway\r\n"),
+        "{response}"
+    );
 }
 
 #[test]
@@ -446,10 +496,7 @@ async fn unsafe_answers_fail_closed() {
         ),
     ] {
         let (response, forwarded) = exchange(MIDDLEWARE, AnswerAt::Preflight, response).await;
-        assert!(
-            forwarded.is_empty(),
-            "{name}: the original server was reached"
-        );
+        assert_eq!(forwarded, None, "{name}: the relay connected to the server");
         assert!(response.starts_with("HTTP/1.1 403 "), "{name}: {response}");
         assert!(
             response.contains(&format!("\"failure_code\":\"{failure_code}\"")),
