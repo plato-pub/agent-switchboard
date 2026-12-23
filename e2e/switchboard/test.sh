@@ -23,7 +23,8 @@ Environment:
   E2E_DRIVER             docker (default) or podman.
   E2E_SANDBOX_IMAGE      Sandbox image with curl (default docker.io/library/buildpack-deps:bookworm-curl).
   E2E_SUPERVISOR_IMAGE   Supervisor image to use instead of building one.
-  E2E_SANDBOX_RUNTIME    Linux openshell-sandbox binary, if the driver cannot find one.
+  E2E_SANDBOX_RUNTIME    Linux openshell-sandbox binary (default: the one
+                         install-prereqs.sh stages, if present).
   E2E_HOST               Non-loopback IPv4 address of this machine that
                          containers can reach (detected by default).
 EOF
@@ -131,6 +132,10 @@ timeout = "5s"
 supervisor_image = "$SUPERVISOR_IMAGE"
 default_image = "$SANDBOX_IMAGE"
 EOF
+# The Linux sandbox binary install-prereqs.sh stages, when present.
+case "$(uname -m)" in x86_64 | amd64) ARCH=amd64 ;; *) ARCH=arm64 ;; esac
+STAGED_RUNTIME="$ROOT/deploy/docker/.build/prebuilt-binaries/$ARCH/openshell-sandbox"
+[[ -z "${E2E_SANDBOX_RUNTIME:-}" && -x "$STAGED_RUNTIME" ]] && E2E_SANDBOX_RUNTIME="$STAGED_RUNTIME"
 if [[ -n "${E2E_SANDBOX_RUNTIME:-}" ]]; then
   echo "sandbox_runtime_path = \"$E2E_SANDBOX_RUNTIME\"" >>"$TMP/gateway.toml"
 fi

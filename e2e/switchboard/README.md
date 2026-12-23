@@ -24,12 +24,27 @@ refuses one, and lets the rest reach httpbin.org.
   the requests it answers and their answers; the `DENY` table lists the requests
   it refuses and the reason code for each. It generates its gRPC code from
   [`proto/`](../../proto) when it starts.
+- [install-prereqs.sh](install-prereqs.sh): installs what `test.sh` needs.
 - [test.sh](test.sh): builds the gateway and CLI, starts the middleware, a
   gateway, and a sandbox, runs the six calls, and checks the answers.
 
 ## Run
 
-Requirements: Rust (cargo), `uv`, `jq`, `openssl`, `mise`, and Docker or Podman.
+Install the prerequisites first, on macOS with Homebrew or on Debian/Ubuntu.
+The script installs Rust, `uv`, `mise` and the tools pinned in `mise.toml`, and
+`z3`, `jq` and `openssl`. With `--driver podman` it also installs and starts
+Podman. It builds the Docker or Podman compute driver from
+[ai-openshell/desktop](https://github.com/ai-openshell/desktop), and the Linux
+`openshell-sandbox` binary. It does not install Docker. `--check` only reports
+what is missing.
+
+```shell
+e2e/switchboard/install-prereqs.sh --check                   # report only
+e2e/switchboard/install-prereqs.sh                           # for Docker
+e2e/switchboard/install-prereqs.sh --driver podman           # for Podman
+```
+
+Then run the example:
 
 ```shell
 e2e/switchboard/test.sh                       # Docker
