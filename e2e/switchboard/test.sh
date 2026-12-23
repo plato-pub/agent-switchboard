@@ -98,6 +98,23 @@ wait_for() {
 }
 
 cd "$ROOT"
+# Use the tools mise.toml pins (cargo, uv, protoc), even when the calling shell
+# has not activated mise.
+if command -v mise >/dev/null 2>&1; then
+  eval "$(mise env -s bash)"
+fi
+export PATH="$HOME/.cargo/bin:$PATH"
+# On macOS, let the linker find Homebrew's z3, and use Homebrew's openssl if
+# the one on PATH (macOS's LibreSSL) cannot make the gateway's ed25519 key.
+if command -v brew >/dev/null 2>&1; then
+  export LIBRARY_PATH="$(brew --prefix)/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+  if ! openssl genpkey -algorithm ed25519 >/dev/null 2>&1; then
+    PATH="$(brew --prefix openssl)/bin:$PATH"
+  fi
+fi
+for tool in cargo uv jq openssl mise; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "missing $tool: run e2e/switchboard/install-prereqs.sh" >&2; exit 1; }
+done
 TARGET="$(cargo metadata --format-version=1 --no-deps | jq -er .target_directory)"
 SUPERVISOR_IMAGE="${E2E_SUPERVISOR_IMAGE:-localhost/openshell-switchboard/supervisor:$RUN_ID}"
 step "building gateway and CLI" cargo build --quiet -p openshell-gateway -p openshell-cli
@@ -139,7 +156,8 @@ STAGED_RUNTIME="$ROOT/deploy/docker/.build/prebuilt-binaries/$ARCH/openshell-san
 if [[ -n "${E2E_SANDBOX_RUNTIME:-}" ]]; then
   echo "sandbox_runtime_path = \"$E2E_SANDBOX_RUNTIME\"" >>"$TMP/gateway.toml"
 fi
-openssl genpkey -algorithm ed25519 -out "$TMP/jwt/signing.pem" 2>/dev/null
+openssl genpkey -algorithm ed25519 -out "$TMP/jwt/signing.pem" 2>/dev/null ||
+  { echo "FAIL openssl cannot make an ed25519 key: run e2e/switchboard/install-prereqs.sh" >&2; exit 1; }
 openssl pkey -in "$TMP/jwt/signing.pem" -pubout -out "$TMP/jwt/public.pem" 2>/dev/null
 echo "$RUN_ID" >"$TMP/jwt/kid"
 
