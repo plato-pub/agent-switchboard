@@ -5,6 +5,24 @@
 # and builds the switchboard image from this checkout. Set HERE (this folder),
 # ROOT (the repository root), and IMAGE first.
 
+# start_podman_machine: on macOS and Windows Podman runs in a VM. Start it if
+# it is stopped, or create one with 4 GiB if there is none.
+start_podman_machine() {
+  local log machine
+  command -v podman >/dev/null 2>&1 && [[ "$(uname -s)" != Linux ]] || return 1
+  log="$(mktemp)"
+  machine="$(podman machine inspect --format '{{.Name}}' 2>/dev/null)"
+  if [[ -z "$machine" ]]; then
+    echo "INFO creating a Podman machine with 4 GiB of memory; this downloads about 1 GB" >&2
+    podman machine init --memory 4096 >"$log" 2>&1 || { tail -20 "$log" >&2; rm -f "$log"; return 1; }
+    machine="$(podman machine inspect --format '{{.Name}}')"
+  fi
+  echo "INFO starting the Podman machine $machine" >&2
+  podman machine start "$machine" >"$log" 2>&1 || { tail -20 "$log" >&2; rm -f "$log"; return 1; }
+  rm -f "$log"
+  podman info >/dev/null 2>&1
+}
+
 pick_engine() {
   local engine
   for engine in ${E2E_ENGINE:-docker podman}; do
@@ -13,12 +31,15 @@ pick_engine() {
       return
     fi
   done
+  if [[ " ${E2E_ENGINE:-docker podman} " == *" podman "* ]] && start_podman_machine; then
+    echo podman
+    return
+  fi
   cat >&2 <<EOF
 FAIL no running container engine. Install and start one of:
   Docker Desktop (macOS, Windows with WSL2)  https://docs.docker.com/desktop/
   Docker Engine (Linux)                      https://docs.docker.com/engine/install/
   Podman                                     https://podman.io/docs/installation
-       on macOS or Windows also run: podman machine init --memory 4096 && podman machine start
 EOF
   exit 1
 }
