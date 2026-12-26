@@ -35,28 +35,17 @@ EXAMPLE="${E2E_EXAMPLE:-httpbin}"
 EXAMPLE_DIR="$HERE/examples/$EXAMPLE"
 [[ -f "$EXAMPLE_DIR/checks.sh" ]] || { echo "no example named $EXAMPLE in $HERE/examples" >&2; exit 1; }
 SANDBOX_IMAGE="${E2E_SANDBOX_IMAGE:-docker.io/library/buildpack-deps:bookworm-curl}"
-RUN_ID="switchboard-e2e-$$-$RANDOM"
 SANDBOX_NAME="sb-$$-$RANDOM"
 TMP="$(mktemp -d)"
 LOGS="${E2E_LOGS:-$(mktemp -d "${TMPDIR:-/tmp}/switchboard-e2e.XXXXXX")}"
-mkdir -p "$LOGS" "$TMP/jwt"
-[[ "$HOST" != 127.* ]] || { echo "HOST must not be a loopback address" >&2; exit 1; }
 
-free_port() {
-  python3 -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])'
-}
-MIDDLEWARE_PORT="$(free_port)"
-GATEWAY_PORT="$(free_port)"
-HEALTH_PORT="$(free_port)"
+# shellcheck source=stack.sh
+source "$HERE/stack.sh"
 
 cleanup() {
   local status=$?
   trap - EXIT
-  [[ -n "${CLI+x}" ]] && "${CLI[@]}" sandbox delete "$SANDBOX_NAME" >>"$LOGS/setup.log" 2>&1 || true
-  for pid in ${GATEWAY_PID:-} ${MIDDLEWARE_PID:-}; do
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-  done
+  stop_stack "$SANDBOX_NAME"
   if [[ "$status" -eq 0 ]]; then
     rm -rf "$TMP"
     # Keep only the request log.
@@ -68,76 +57,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-step() {
-  echo "INFO $1"
-  shift
-  "$@" >>"$LOGS/setup.log" 2>&1 || { echo "FAIL $*" >&2; tail -20 "$LOGS/setup.log" >&2; exit 1; }
-}
-
-wait_for() {
-  local label="$1" pid="$2"
-  shift 2
-  for _ in {1..90}; do
-    if ! kill -0 "$pid" 2>/dev/null; then
-      echo "FAIL $label exited" >&2
-      tail -20 "$LOGS/$label.log" >&2
-      exit 1
-    fi
-    if "$@" >/dev/null 2>&1; then return; fi
-    sleep 1
-  done
-  echo "FAIL $label did not start" >&2
-  tail -20 "$LOGS/$label.log" >&2
-  exit 1
-}
-
-cat >"$TMP/gateway.toml" <<EOF
-[openshell]
-version = 2
-
-[openshell.gateway.auth]
-allow_unauthenticated_users = true
-
-[openshell.gateway.gateway_jwt]
-signing_key_path = "$TMP/jwt/signing.pem"
-public_key_path = "$TMP/jwt/public.pem"
-kid_path = "$TMP/jwt/kid"
-gateway_id = "$RUN_ID"
-
-[[openshell.supervisor.middleware]]
-name = "switchboard"
-grpc_endpoint = "http://$HOST:$MIDDLEWARE_PORT"
-allow_insecure_transport = true
-max_payload_bytes = 262144
-timeout = "5s"
-
-[openshell.drivers.$DRIVER]
-supervisor_image = "$SUPERVISOR_IMAGE"
-default_image = "$SANDBOX_IMAGE"
-sandbox_runtime_path = "$SANDBOX_RUNTIME"
-${DRIVER_CONFIG:-}
-EOF
-openssl genpkey -algorithm ed25519 -out "$TMP/jwt/signing.pem" 2>/dev/null ||
-  { echo "FAIL openssl cannot make an ed25519 key" >&2; exit 1; }
-openssl pkey -in "$TMP/jwt/signing.pem" -pubout -out "$TMP/jwt/public.pem" 2>/dev/null
-echo "$RUN_ID" >"$TMP/jwt/kid"
-
-REQUEST_LOG="$LOGS/requests.jsonl"
-echo "INFO starting $EXAMPLE middleware on $HOST:$MIDDLEWARE_PORT"
-$MIDDLEWARE_PYTHON "$EXAMPLE_DIR/middleware.py" --port "$MIDDLEWARE_PORT" --log "$REQUEST_LOG" \
-  >"$LOGS/middleware.log" 2>&1 &
-MIDDLEWARE_PID=$!
-wait_for middleware "$MIDDLEWARE_PID" grep -q serving "$LOGS/middleware.log"
-
-echo "INFO starting gateway"
-env -u OPENSHELL_DRIVERS -u OPENSHELL_COMPUTE_DRIVER "$GATEWAY_BIN" \
-  --compute-driver "$DRIVER" --config "$TMP/gateway.toml" \
-  --bind-address 127.0.0.1 --port "$GATEWAY_PORT" --health-port "$HEALTH_PORT" \
-  --metrics-port 0 --disable-tls --db-url "sqlite://$TMP/gateway.db" >"$LOGS/gateway.log" 2>&1 &
-GATEWAY_PID=$!
-wait_for gateway "$GATEWAY_PID" curl -fsS "http://127.0.0.1:$HEALTH_PORT/healthz"
-
-CLI=(env -u OPENSHELL_SANDBOX_POLICY "$CLI_BIN" --gateway-endpoint "http://127.0.0.1:$GATEWAY_PORT")
+start_stack "$EXAMPLE_DIR/middleware.py"
 # in_sandbox <command...>: run a command in the sandbox and print its output.
 in_sandbox() {
   "${CLI[@]}" sandbox exec --name "$SANDBOX_NAME" --no-tty -- "$@" 2>&1 || true

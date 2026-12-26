@@ -60,56 +60,10 @@ if [[ "$MODE" == host ]]; then
   exec env KEEP="$KEEP" E2E_EXAMPLE="$EXAMPLE" "$HERE/host.sh"
 fi
 
-pick_engine() {
-  local engine
-  for engine in ${E2E_ENGINE:-docker podman}; do
-    if command -v "$engine" >/dev/null 2>&1 && "$engine" info >/dev/null 2>&1; then
-      echo "$engine"
-      return
-    fi
-  done
-  cat >&2 <<EOF
-FAIL no running container engine. Install and start one of:
-  Docker Desktop (macOS, Windows with WSL2)  https://docs.docker.com/desktop/
-  Docker Engine (Linux)                      https://docs.docker.com/engine/install/
-  Podman                                     https://podman.io/docs/installation
-       on macOS or Windows also run: podman machine init --memory 4096 && podman machine start
-EOF
-  exit 1
-}
 [[ -f "$HERE/examples/$EXAMPLE/checks.sh" ]] || { echo "no example named $EXAMPLE in $HERE/examples" >&2; exit 2; }
-ENGINE="$(pick_engine)"
-echo "INFO using $ENGINE"
-
-# Each compile job can take 2-3 GiB: one job below 8 GiB, else one per 4 GiB.
-memory_bytes() {
-  if [[ "$ENGINE" == podman ]]; then
-    podman info --format '{{.Host.MemTotal}}'
-  else
-    docker info --format '{{.MemTotal}}'
-  fi
-}
-# A VM set to 4 GiB reports a little less, so round to the nearest GiB.
-MEMORY_GIB=$(( ($(memory_bytes 2>/dev/null || echo 0) + 536870912) / 1073741824 ))
-JOBS="${E2E_BUILD_JOBS:-$(( MEMORY_GIB < 8 ? 1 : MEMORY_GIB / 4 ))}"
-if [[ -z "${E2E_IMAGE:-}" ]] && (( MEMORY_GIB > 0 && MEMORY_GIB < 4 )); then
-  echo "FAIL $ENGINE has ${MEMORY_GIB} GiB of memory; building the image needs at least 4 GiB." >&2
-  if [[ "$ENGINE" == podman ]]; then
-    echo "     Raise it: podman machine stop && podman machine set --memory 4096 && podman machine start" >&2
-  else
-    echo "     Raise it in Docker Desktop: Settings > Resources > Memory." >&2
-  fi
-  exit 1
-fi
-
-if [[ -z "${E2E_IMAGE:-}" ]]; then
-  echo "INFO building $IMAGE from this checkout with $JOBS compile job(s) (the first build takes a while)"
-  ignore=(--ignorefile "$HERE/Containerfile.dockerignore")
-  [[ "$ENGINE" == docker ]] && ignore=()
-  DOCKER_BUILDKIT=1 "$ENGINE" build ${ignore[@]+"${ignore[@]}"} \
-    --build-arg BUILD_JOBS="$JOBS" \
-    -f "$HERE/Containerfile" -t "$IMAGE" "$ROOT"
-fi
+# shellcheck source=engine.sh
+source "$HERE/engine.sh"
+prepare_image always
 
 NAME="switchboard-e2e-$$"
 # The container is removed when it exits; keep its logs on this machine. After a

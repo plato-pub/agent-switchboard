@@ -12,6 +12,9 @@ writes every request it decides to a log, one JSON line each.
 | [httpbin](examples/httpbin/README.md) (default) | Answers some `https://httpbin.org` calls with fake data, denies one, and lets the rest through. |
 | [wikipedia](examples/wikipedia/README.md) | Lets Claude Code, run with every permission check skipped, search and read Wikipedia and nothing else. |
 
+To run Claude Code or Codex yourself behind rules you write in a text file, see
+[agents](agents/README.md).
+
 ## Files
 
 - `examples/<name>/`: one example. [policy.yaml](examples/httpbin/policy.yaml) is
@@ -26,6 +29,10 @@ writes every request it decides to a log, one JSON line each.
   the sandboxes, and [runner.sh](runner.sh) starts the middleware, a gateway,
   and a sandbox through [checks.sh](checks.sh), which then runs the example's
   checks.
+- [engine.sh](engine.sh), [setup.sh](setup.sh) and [stack.sh](stack.sh): the
+  steps that `test.sh` and the agent scripts share. They find the container
+  engine and build the image, start Podman inside the container, and start the
+  middleware and gateway.
 - [install-prereqs.sh](install-prereqs.sh) and [host.sh](host.sh): the
   `test.sh --host` mode, which builds and runs on this machine instead.
 

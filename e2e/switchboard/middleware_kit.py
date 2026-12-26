@@ -131,6 +131,7 @@ class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
             "request_id": context.request_id,
             "sandbox": context.sandbox,
             "binary": context.originating_process.binary,
+            "ancestors": list(context.originating_process.ancestors),
             "method": target.method,
             "host": target.host,
             "path": target.path,

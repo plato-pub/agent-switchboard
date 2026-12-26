@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Which requests the agent may make. Each line is:
+#
+#   allow|disallow METHOD PATTERN
+#
+# METHOD is an HTTP method or * for any. PATTERN matches host/path?query; *
+# matches any characters, and a pattern without a / matches the host, any path.
+# Start a pattern with ~ to write a regular expression instead. The first
+# matching rule wins, and a request no rule matches is denied. Edits take
+# effect within a few seconds, without restarting the agent.
+
+# Claude Code: the model API, and signing in with a Claude account.
+allow * api.anthropic.com
+allow * claude.ai
+allow * platform.claude.com
+allow * console.anthropic.com
+
+# Codex: the model API, and signing in with a ChatGPT account.
+allow * api.openai.com
+allow * auth.openai.com
+allow * chatgpt.com/backend-api/*
+
+# Reading the web: Wikipedia, and nothing that changes it.
+allow GET *.wikipedia.org
+
+# Python packages, read-only.
+allow GET pypi.org/*
+allow GET files.pythonhosted.org/*
