@@ -49,7 +49,8 @@ while [[ "$#" -gt 0 ]]; do
 done
 [[ "${#positional[@]}" -eq 2 ]] || { usage >&2; exit 2; }
 
-absolute() { (cd "$1" && pwd); }
+# Resolve symlinks: the engine may see a link without what it points to.
+absolute() { (cd "$1" && pwd -P); }
 for dir in "${positional[@]}"; do
   [[ -d "$dir" ]] || { echo "not a folder: $dir" >&2; exit 2; }
 done
@@ -64,6 +65,9 @@ if [[ "${E2E_REBUILD:-0}" == 1 ]]; then prepare_image always; else prepare_image
 
 LOGS="${XDG_STATE_HOME:-$HOME/.local/state}/switchboard/$AGENT-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$LOGS"
+LOGS="$(absolute "$LOGS")"
+SCRIPTS="$(absolute "$HERE")"
+require_shared "$SCRIPTS" "$CONFIG_DIR" "$WORK_DIR" "$ACCESS_DIR" "$LOGS"
 tty=(-i)
 [[ -t 0 && -t 1 ]] && tty=(-it)
 # The scripts in this checkout replace the image's copies, so edits to them
@@ -71,7 +75,7 @@ tty=(-i)
 # editor that saves by renaming still updates what the container sees.
 "$ENGINE" run --rm ${tty[@]+"${tty[@]}"} --privileged \
   -v "$VOLUME:/var/lib/containers" \
-  -v "$HERE:/opt/switchboard/e2e/switchboard:ro" \
+  -v "$SCRIPTS:/opt/switchboard/e2e/switchboard:ro" \
   -v "$CONFIG_DIR:/agent/config" \
   -v "$WORK_DIR:/agent/work" \
   -v "$ACCESS_DIR:/agent/access:ro" \

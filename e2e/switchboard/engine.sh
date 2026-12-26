@@ -118,3 +118,32 @@ prepare_image() {
     --build-arg BUILD_JOBS="$jobs" \
     -f "$HERE/Containerfile" -t "$IMAGE" "$ROOT"
 }
+
+# require_shared DIR...: on macOS and Windows the engine runs in a VM that sees
+# only some host folders. Fail, naming them, if it cannot mount any of DIR.
+require_shared() {
+  local dir missing=()
+  for dir in "$@"; do
+    "$ENGINE" run --rm -v "$dir:/probe:ro" --entrypoint true "$IMAGE" >/dev/null 2>&1 ||
+      missing+=("$dir")
+  done
+  (( ${#missing[@]} == 0 )) && return
+  echo "FAIL the $ENGINE VM cannot see these host folders:" >&2
+  printf '       %s\n' "${missing[@]}" >&2
+  if [[ "$ENGINE" == podman ]]; then
+    cat >&2 <<'EOF'
+     A Podman machine shares /Users, /private and /var/folders by default, and a
+     shared folder can only be added when the machine is created. Move the folders
+     under /Users, or recreate the machine sharing their volume (this deletes its
+     images; podman save keeps one):
+       podman machine rm -f
+       podman machine init --memory 4096 -v /Users:/Users -v /private:/private \
+         -v /var/folders:/var/folders -v "$HOME/.config/containers:/etc/containers" \
+         -v /Volumes:/Volumes
+       podman machine start
+EOF
+  else
+    echo "     Add them under Docker Desktop > Settings > Resources > File sharing." >&2
+  fi
+  exit 1
+}
