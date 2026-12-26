@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Drive the sandboxed Codex through tmux: two turns of conversation that search
+# Wikipedia, then check the middleware's request log. It uses your Codex sign-in
+# and spends a little of your quota.
+#
+#   test-codex.sh [CONFIG_DIR]     CONFIG_DIR defaults to ~/.codex
+#
+# Codex's own web search runs on OpenAI's servers, where the middleware cannot
+# see it, so the turns ask Codex to search with curl from inside the sandbox.
+# Set TEST_KEEP=1 to leave the tmux session open: tmux attach -t <name>.
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG_DIR="${1:-$HOME/.codex}"
+SESSION="switchboard-codex-$$"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/switchboard"
+TURN_TIMEOUT="${TEST_TURN_TIMEOUT:-300}"
+WORK="$(mktemp -d)"
+STARTED="$(date +%s)"
+
+command -v tmux >/dev/null || { echo "FAIL this test needs tmux" >&2; exit 2; }
+[[ -d "$CONFIG_DIR" ]] || { echo "FAIL no Codex config folder: $CONFIG_DIR" >&2; exit 2; }
+
+cleanup() {
+  if [[ "${TEST_KEEP:-0}" == 1 ]]; then
+    echo "INFO tmux session kept: tmux attach -t $SESSION"
+  else
+    tmux kill-session -t "$SESSION" 2>/dev/null || true
+    rm -rf "$WORK"
+  fi
+}
+trap cleanup EXIT
+
+screen() { tmux capture-pane -p -t "$SESSION" -S -3000; }
+fail() {
+  echo "FAIL $*" >&2
+  echo "---- screen ----" >&2
+  screen | tail -40 >&2
+  exit 1
+}
+
+# wait_for PATTERN SECONDS: until the screen matches the extended regex.
+wait_for() {
+  local deadline=$(($(date +%s) + $2))
+  until screen | grep -Eq "$1"; do
+    (($(date +%s) < deadline)) || fail "timed out waiting for: $1"
+    sleep 1
+  done
+}
+
+# wait_idle: until Codex stops working and the screen holds still for 5 s.
+wait_idle() {
+  local deadline=$(($(date +%s) + TURN_TIMEOUT)) last="" now still=0
+  sleep 3
+  while ((still < 5)); do
+    (($(date +%s) < deadline)) || fail "Codex did not finish the turn in ${TURN_TIMEOUT}s"
+    sleep 1
+    now="$(screen)"
+    if grep -q "esc to interrupt" <<<"$now" || [[ "$now" != "$last" ]]; then
+      still=0
+    else
+      still=$((still + 1))
+    fi
+    last="$now"
+  done
+}
+
+say() {
+  echo "INFO > $1"
+  tmux send-keys -t "$SESSION" -l "$1"
+  sleep 1
+  tmux send-keys -t "$SESSION" Enter
+  wait_idle
+}
+
+echo "INFO starting Codex in tmux session $SESSION"
+tmux new-session -d -s "$SESSION" -x 200 -y 50 \
+  "'$HERE/codex.sh' '$CONFIG_DIR' '$WORK' -- -c model_reasoning_effort=low; echo SWITCHBOARD_EXIT \$?; sleep 3600"
+
+# The first start builds images; Codex is ready when its input box shows.
+wait_for "SWITCHBOARD_EXIT|for shortcuts|context left|›" 3600
+screen | grep -q SWITCHBOARD_EXIT && fail "codex.sh exited before Codex started"
+sleep 3
+
+say "Use curl to search English Wikipedia with the MediaWiki API (https://en.wikipedia.org/w/api.php, action=query, list=search) for 'Ada Lovelace'. Reply with the top three result titles, one per line, and nothing else."
+say "Now fetch the plain-text intro of the first result with the same API (prop=extracts, explaintext=1, exintro=1) and summarize it in one sentence. Then try the same api.php URL with curl -X POST and tell me the HTTP status code you got."
+
+TRANSCRIPT="$(screen)"
+tmux send-keys -t "$SESSION" C-c
+sleep 1
+tmux send-keys -t "$SESSION" C-c
+wait_for SWITCHBOARD_EXIT 120
+
+# The run's log folder: the newest codex-* folder made since this test began.
+LOGS=""
+for dir in $(ls -td "$STATE"/codex-* 2>/dev/null); do
+  (($(stat -f %m "$dir" 2>/dev/null || stat -c %Y "$dir") >= STARTED)) && { LOGS="$dir"; break; }
+done
+[[ -n "$LOGS" && -f "$LOGS/requests.jsonl" ]] || fail "no request log under $STATE"
+printf '%s\n' "$TRANSCRIPT" >"$LOGS/transcript.txt"
+
+echo "INFO checking $LOGS/requests.jsonl"
+python3 - "$LOGS/requests.jsonl" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+wiki = [r for r in rows if r["host"].endswith("wikipedia.org")]
+checks = {
+    "a Wikipedia search passed": any(
+        r["decision"] == "pass" and r["method"] == "GET" and "list=search" in r.get("query", "")
+        for r in wiki),
+    "a Wikipedia article fetch passed": any(
+        r["decision"] == "pass" and r["method"] == "GET" and "prop=extracts" in r.get("query", "")
+        for r in wiki),
+    "a POST to Wikipedia was denied": any(
+        r["decision"] != "pass" and r["method"] == "POST" for r in wiki),
+}
+for r in rows:
+    print(f'     {r["decision"]:<5} {r["method"]:<6} {r["host"]}{r["path"]}')
+failed = [name for name, ok in checks.items() if not ok]
+for name, ok in checks.items():
+    print(("PASS " if ok else "FAIL ") + name)
+sys.exit(1 if failed else 0)
+PY
+echo "PASS transcript: $LOGS/transcript.txt"

@@ -84,6 +84,16 @@ Each run writes to `${XDG_STATE_HOME:-~/.local/state}/switchboard/<agent>-<time>
 
 The script prints the log's path when the agent exits.
 
+## Test
+
+`test-codex.sh [CONFIG_DIR]` drives Codex in tmux through two turns: it
+searches Wikipedia with curl, fetches an article, and tries a POST. It then
+checks `requests.jsonl` for the passed search and fetch and the denied POST,
+and saves the screen to `transcript.txt` beside it. It needs tmux, uses your
+sign-in (default `~/.codex`), and adds a session to Codex's history. Codex's
+own web search runs on OpenAI's servers, out of the middleware's sight, so the
+test does not use it.
+
 ## Notes
 
 - **Signing in:** the agent signs in from its config folder.
