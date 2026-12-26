@@ -26,6 +26,17 @@ openshell sandbox create --from ml-sandbox -- claude
 
 A remote gateway needs the image pushed to a registry it can pull from.
 
+## Why not an existing image
+
+No published image combines an ML stack with these CLIs, so this one builds both in:
+
+- Anthropic ships Claude Code as a dev container Feature (`ghcr.io/anthropics/devcontainer-features/claude-code`), not an image. Features need a dev container tool, and OpenShell starts sandboxes from plain images.
+- Docker publishes `sbx/claude-image`, `sbx/codex-image`, `dhi.io/claude` and `dhi.io/codex` for Docker Sandboxes. They have no ML stack.
+- OpenAI's `ghcr.io/openai/codex-universal` mirrors the Codex cloud environment. It isn't documented to include PyTorch or the `codex` CLI.
+- OpenShell's community base image (`ghcr.io/nvidia/openshell-community/sandboxes/base`) has Claude Code and Codex but no PyTorch.
+
+The CLIs come from npm because it puts them at fixed system paths, which policies name. Claude Code's native installer puts its binary in the user's home folder instead.
+
 ## Policy
 
 The sandbox policy must let the agents reach their APIs. The CLIs come from npm, so the binaries a policy or provider profile names are:
