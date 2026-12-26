@@ -31,6 +31,35 @@ memory_bytes() {
   fi
 }
 
+memory_gib() {
+  # A VM set to 4 GiB reports a little less, so round to the nearest GiB.
+  echo $(( ($(memory_bytes 2>/dev/null || echo 0) + 536870912) / 1073741824 ))
+}
+
+# raise_machine_memory: give the Podman machine (macOS, Windows) 4 GiB. It
+# restarts the machine, so it refuses while containers run on it.
+raise_machine_memory() {
+  local machine running log
+  [[ "$ENGINE" == podman ]] || return 1
+  machine="$(podman machine inspect --format '{{.Name}}' 2>/dev/null)" || return 1
+  running="$(podman ps --quiet | wc -l | tr -d ' ')"
+  if [[ "$running" != 0 ]]; then
+    echo "FAIL the Podman machine $machine needs 4 GiB of memory, and raising it restarts the" >&2
+    echo "     machine, which would stop the $running container(s) running on it. Stop them, or run:" >&2
+    echo "     podman machine stop $machine && podman machine set --memory 4096 $machine && podman machine start $machine" >&2
+    exit 1
+  fi
+  echo "INFO raising the Podman machine $machine to 4 GiB of memory; it restarts"
+  log="$(mktemp)"
+  if ! { podman machine stop "$machine" && podman machine set --memory 4096 "$machine" &&
+    podman machine start "$machine"; } >"$log" 2>&1; then
+    echo "FAIL could not raise the Podman machine's memory:" >&2
+    tail -20 "$log" >&2
+    exit 1
+  fi
+  rm -f "$log"
+}
+
 # prepare_image always|missing: pick the engine, then build $IMAGE from this
 # checkout always, or only when the engine does not have it. E2E_IMAGE skips
 # the build. Sets ENGINE.
@@ -42,20 +71,23 @@ prepare_image() {
     return 0
   fi
 
-  # Each compile job can take 2-3 GiB: one job below 8 GiB, else one per 4 GiB.
-  # A VM set to 4 GiB reports a little less, so round to the nearest GiB.
-  local memory_gib jobs
-  memory_gib=$(( ($(memory_bytes 2>/dev/null || echo 0) + 536870912) / 1073741824 ))
-  jobs="${E2E_BUILD_JOBS:-$(( memory_gib < 8 ? 1 : memory_gib / 4 ))}"
-  if (( memory_gib > 0 && memory_gib < 4 )); then
-    echo "FAIL $ENGINE has ${memory_gib} GiB of memory; building the image needs at least 4 GiB." >&2
+  # Building needs 4 GiB, and each compile job can take 2-3 GiB: one job below
+  # 8 GiB, else one per 4 GiB.
+  local memory jobs
+  memory="$(memory_gib)"
+  if (( memory > 0 && memory < 4 )) && raise_machine_memory; then
+    memory="$(memory_gib)"
+  fi
+  if (( memory > 0 && memory < 4 )); then
+    echo "FAIL $ENGINE has ${memory} GiB of memory; building the image needs at least 4 GiB." >&2
     if [[ "$ENGINE" == podman ]]; then
-      echo "     Raise it: podman machine stop && podman machine set --memory 4096 && podman machine start" >&2
+      echo "     Give Podman at least 4 GiB of memory." >&2
     else
       echo "     Raise it in Docker Desktop: Settings > Resources > Memory." >&2
     fi
     exit 1
   fi
+  jobs="${E2E_BUILD_JOBS:-$(( memory < 8 ? 1 : memory / 4 ))}"
 
   echo "INFO building $IMAGE from this checkout with $jobs compile job(s) (the first build takes a while)"
   local -a ignore=(--ignorefile "$HERE/Containerfile.dockerignore")

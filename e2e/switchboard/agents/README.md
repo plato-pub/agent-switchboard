@@ -17,7 +17,8 @@ e2e/switchboard/agents/codex.sh ~/.codex "$PWD" -- exec "summarize README.md"
 The first argument is the agent's config folder and the second is the folder
 it works in. Both are mounted into the sandbox, and the agent reads and writes
 them directly. Arguments after `--` go to the agent. Like `test.sh`, the
-scripts need only Docker or Podman with 4 GiB of memory. The first run builds
+scripts need only Docker or Podman with 4 GiB of memory, and raise a smaller
+Podman machine to 4 GiB themselves. The first run builds
 the switchboard image and the [ml-sandbox](../../ml-sandbox) image, which takes
 30 minutes or more. Later runs start in seconds.
 

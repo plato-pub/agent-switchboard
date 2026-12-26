@@ -40,13 +40,10 @@ To run Claude Code or Codex yourself behind rules you write in a text file, see
 
 The only requirement is a running Docker or Podman with at least 4 GiB of
 memory: Docker Desktop or Docker Engine, or Podman. On Windows, run it in WSL2.
-With Podman on macOS or Windows, create the machine with enough memory:
-
-```shell
-podman machine init --memory 4096 && podman machine start
-# or, for a machine that already exists:
-podman machine stop && podman machine set --memory 4096 && podman machine start
-```
+With Podman on macOS or Windows, the scripts raise a smaller machine to 4 GiB
+themselves, which restarts it. They don't do that while containers are running
+on it, and print the command to run instead. Docker Desktop's memory is under
+Settings > Resources.
 
 ```shell
 e2e/switchboard/test.sh                       # the httpbin example
