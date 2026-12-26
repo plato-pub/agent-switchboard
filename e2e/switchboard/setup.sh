@@ -49,7 +49,11 @@ ml_sandbox_image() {
     echo "INFO building the ml-sandbox image (a few minutes the first time)" >&2
     local log
     log="$(mktemp)"
-    podman build --quiet -t "$image" /opt/switchboard/e2e/ml-sandbox >"$log" 2>&1 ||
+    # Show each Dockerfile step so a long download does not look stuck.
+    local status=0
+    podman build -t "$image" /opt/switchboard/e2e/ml-sandbox 2>&1 | tee "$log" |
+      { grep --line-buffered '^STEP' || true; } | sed -u 's/^/     /' >&2 || status=$?
+    [[ "$status" == 0 ]] ||
       { echo "FAIL building the ml-sandbox image:" >&2; tail -20 "$log" >&2; exit 1; }
     rm -f "$log"
   fi
