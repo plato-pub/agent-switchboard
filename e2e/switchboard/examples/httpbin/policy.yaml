@@ -6,7 +6,7 @@ version: 1
 network_middlewares:
   fake-answers:
     name: Fake answers
-    middleware: fake-answers
+    middleware: switchboard
     order: 10
     on_error: fail_closed
     endpoints:

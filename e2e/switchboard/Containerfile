@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 # SPDX-License-Identifier: Apache-2.0
 
-# Everything the switchboard end-to-end example needs, built from this checkout:
+# Everything the switchboard end-to-end examples need, built from this checkout:
 # the gateway, CLI, supervisor, and sandbox binaries, the Podman compute driver,
-# the fake-answers middleware, and Podman to run sandboxes inside this
+# the example middleware services, and Podman to run sandboxes inside this
 # container. test.sh builds and runs it; the build context is the repository
 # root.
 
@@ -65,4 +65,5 @@ RUN printf '[engine]\ncgroup_manager="cgroupfs"\nevents_logger="file"\n' \
 COPY --from=build /out/ /opt/switchboard/bin/
 COPY proto/ /opt/switchboard/proto/
 COPY e2e/switchboard/ /opt/switchboard/e2e/switchboard/
+COPY e2e/ml-sandbox/ /opt/switchboard/e2e/ml-sandbox/
 ENTRYPOINT ["/opt/switchboard/e2e/switchboard/runner.sh"]

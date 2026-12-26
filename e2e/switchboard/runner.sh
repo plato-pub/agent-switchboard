@@ -34,6 +34,17 @@ if ! podman image exists "$SUPERVISOR_IMAGE"; then
   rm -rf "$context"
 fi
 
+# E2E_SANDBOX_IMAGE=ml-sandbox builds e2e/ml-sandbox in this Podman. It is kept
+# on the storage volume, so later runs reuse it.
+if [[ "${E2E_SANDBOX_IMAGE:-}" == ml-sandbox ]]; then
+  export E2E_SANDBOX_IMAGE=localhost/ml-sandbox:latest
+  if ! podman image exists "$E2E_SANDBOX_IMAGE"; then
+    echo "INFO building the ml-sandbox image (a few minutes the first time)"
+    podman build --quiet -t "$E2E_SANDBOX_IMAGE" /opt/switchboard/e2e/ml-sandbox >/dev/null ||
+      { echo "FAIL building the ml-sandbox image" >&2; exit 1; }
+  fi
+fi
+
 export GATEWAY_BIN="$BIN/openshell-gateway"
 export CLI_BIN="$BIN/openshell"
 export DRIVER=podman

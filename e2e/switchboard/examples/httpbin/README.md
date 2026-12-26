@@ -1,0 +1,22 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# httpbin example: fake answers
+
+A sandbox runs `curl` against `https://httpbin.org`. Every request to that host
+goes to a small gRPC middleware service, [middleware.py](middleware.py), before
+it leaves OpenShell. The service answers some requests itself with fake data and
+refuses one, and lets the rest reach httpbin.org.
+
+| Call from the sandbox | Middleware | The sandbox gets |
+|---|---|---|
+| `GET /get` | passes it through | httpbin.org's echo of the request |
+| `GET /status/418` | passes it through | httpbin.org's `418 I'm a teapot` |
+| `GET /uuid` | answers it | `{"uuid": "00000000-0000-4000-8000-000000000000"}`; the real one is random |
+| `POST /post` | answers it | `201` with `{"order_id": "FAKE-0001", ...}` and `Set-Cookie: order=FAKE-0001`. The request never reaches httpbin.org |
+| `GET /image/png` | answers it | A file download: `curl -OJ` saves `fake.png`, a 1x1 PNG, instead of httpbin.org's picture. The test checks its SHA-256 |
+| `DELETE /delete` | denies it | `403 Forbidden` with `"error": "middleware_denied"` and the reason code `deletes_not_allowed`. The policy allows the call, so the middleware made the denial. The request never reaches httpbin.org |
+
+Run it with `e2e/switchboard/test.sh`; it is the default example.
+
+To fake or deny another call, add it to `FAKE` or `DENY` in
+[middleware.py](middleware.py) and allow it in [policy.yaml](policy.yaml).
