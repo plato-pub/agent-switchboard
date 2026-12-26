@@ -28,9 +28,10 @@ setup() {
   SANDBOX_ARGS+=(--provider anthropic)
 }
 
-# logged <label> <jq filter>: the request log has a line that matches.
+# logged <label> <jq filter> [first line]: the request log has a line, from the
+# first line on (default 1), that matches.
 logged() {
-  if jq -e -s "any(.[]; $2)" "$REQUEST_LOG" >/dev/null 2>&1; then
+  if tail -n "+${3:-1}" "$REQUEST_LOG" | jq -e -s "any(.[]; $2)" >/dev/null 2>&1; then
     pass "$1"
   else
     fail "$1" "$(cat "$REQUEST_LOG" 2>/dev/null)"
@@ -92,16 +93,20 @@ run_checks() {
     return
   fi
   echo "INFO running Claude Code with --dangerously-skip-permissions"
-  local output
+  local output from_claude start
+  # Only lines Claude adds count, from processes it ran or Claude itself.
+  start=$(( $(wc -l <"$REQUEST_LOG") + 1 ))
+  from_claude='(([.binary] + .ancestors) | any(endswith("/claude.exe")))'
+
   output="$(in_sandbox env CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 timeout 600 claude -p "$PROMPT" \
     --dangerously-skip-permissions --disallowedTools WebSearch \
     --settings '{"skipWebFetchPreflight": true}')"
   sed 's/^/    claude: /' <<<"$output"
   logged "Claude Code's model calls pass the middleware" \
-    '.host == "api.anthropic.com" and .path == "/v1/messages" and .decision == "pass"'
+    ".host == \"api.anthropic.com\" and .path == \"/v1/messages\" and .decision == \"pass\" and $from_claude" "$start"
   if [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
     logged "Claude Code reached Wikipedia through the middleware" \
-      '.host == "en.wikipedia.org" and .decision == "pass"'
+      ".host == \"en.wikipedia.org\" and .decision == \"pass\" and $from_claude" "$start"
   else
     echo "INFO no ANTHROPIC_API_KEY: the API answered with an invalid-key error, as expected"
   fi

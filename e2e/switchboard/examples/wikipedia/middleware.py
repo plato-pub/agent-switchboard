@@ -25,12 +25,16 @@ from middleware_kit import allow, deny, serve  # noqa: E402
 ANTHROPIC_API = "api.anthropic.com"
 MODEL_PATHS = {"/v1/messages", "/v1/messages/count_tokens"}
 
-# Namespaces that hold talk, user, and project pages rather than articles.
-NON_ARTICLE = re.compile(
-    r"^(talk|user|user talk|wikipedia|wikipedia talk|file|file talk|mediawiki|template|"
-    r"template talk|help|help talk|category|category talk|portal|draft|module|special):",
-    re.IGNORECASE,
-)
+# English Wikipedia's namespaces and their aliases, from
+# /w/api.php?action=query&meta=siteinfo&siprop=namespaces|namespacealiases.
+# Titles in them are talk, user, project, and other pages, not articles.
+NAMESPACES = {
+    "category", "category talk", "draft", "draft talk", "event", "event talk", "file",
+    "file talk", "help", "help talk", "image", "image talk", "media", "mediawiki",
+    "mediawiki talk", "module", "module talk", "mos", "mos talk", "portal", "portal talk",
+    "project", "project talk", "special", "talk", "template", "template talk", "timedtext",
+    "timedtext talk", "tm", "user", "user talk", "wikipedia", "wikipedia talk", "wp", "wt",
+}
 # Content views of one article in the REST APIs.
 REST_ARTICLE = (
     re.compile(r"^/w/rest\.php/v1/page/(?P<title>[^/]+)(/html|/bare)?$"),
@@ -39,15 +43,24 @@ REST_ARTICLE = (
 REST_SEARCH = re.compile(r"^/w/rest\.php/v1/search/(page|title)$")
 
 
+def normalize(title):
+    """A title as MediaWiki reads it: decoded, with spaces for underscores, trimmed."""
+    return " ".join(urllib.parse.unquote(title).replace("_", " ").split())
+
+
 def is_article_title(title):
-    title = urllib.parse.unquote(title).replace("_", " ")
-    return bool(title) and not NON_ARTICLE.match(title)
+    title = normalize(title)
+    namespace, colon, _ = title.partition(":")
+    return bool(title) and not (colon and namespace.strip().lower() in NAMESPACES)
 
 
 def wikipedia(target):
     """Name the kind of an allowed Wikipedia request, or return None."""
     path = target.path
-    query = urllib.parse.parse_qs(target.query)
+    query = urllib.parse.parse_qs(target.query, keep_blank_values=True)
+    # MediaWiki reads the last of repeated keys; refuse them rather than guess.
+    if any(len(values) > 1 for values in query.values()):
+        return None
     first = lambda key: query.get(key, [""])[0]  # noqa: E731
 
     if path == "/w/api.php":
@@ -76,9 +89,10 @@ def wikipedia(target):
         return None
     if path.startswith("/wiki/"):
         title = path[len("/wiki/"):]
-        if urllib.parse.unquote(title).lower() == "special:search":
+        if normalize(title).lower() == "special:search":
             return "search"
-        if "/" not in title and is_article_title(title):
+        # A query asks for another view, such as ?action=edit or ?oldid=.
+        if not target.query and "/" not in title and is_article_title(title):
             return "article"
     return None
 

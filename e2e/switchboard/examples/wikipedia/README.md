@@ -15,14 +15,15 @@ denies everything else. It writes every request to a log.
 | Searches: `GET /w/api.php?action=opensearch`, `action=query&list=search`, `/w/rest.php/v1/search/page`, `/w/index.php?search=…`, `/wiki/Special:Search` | allows it (`search`) | Wikipedia's results |
 | Articles: `GET /wiki/<title>`, `/api/rest_v1/page/summary/<title>`, `/w/rest.php/v1/page/<title>`, `/w/api.php?action=parse` or `action=query&prop=extracts`, `/w/index.php?action=raw` | allows it (`article`) | the article |
 | Talk, user, and other non-article pages, such as `/wiki/User:…` | denies it | `403`, `path_not_allowed` |
-| Any other Wikipedia path, such as `/w/index.php?action=edit` | denies it | `403`, `path_not_allowed` |
+| Any other Wikipedia path or view, such as `/w/index.php?action=edit` or `/wiki/<title>?action=history` | denies it | `403`, `path_not_allowed` |
+| A query that repeats a key, such as `action=opensearch&action=query` | denies it | `403`, `path_not_allowed`. MediaWiki would act on the last one |
 | Any Wikipedia request that is not a GET | denies it | `403`, `method_not_allowed` |
 | Any other host, such as `example.com` | never sees it | OpenShell refuses the connection: `connect` fails with "Permission denied", and the sandbox log records `NET:OPEN DENIED` |
 
 Each line of the request log, `requests.jsonl`, looks like this:
 
 ```json
-{"time": "2026-12-26T01:10:39.407+00:00", "request_id": "8618c54b-…", "sandbox": "sb-1-9373", "binary": "/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", "method": "POST", "host": "api.anthropic.com", "path": "/v1/messages", "query": "beta=true", "decision": "pass", "reason": "model_api"}
+{"time": "2026-12-26T01:10:39.407+00:00", "request_id": "8618c54b-…", "sandbox": "sb-1-9373", "binary": "/usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", "ancestors": [], "method": "POST", "host": "api.anthropic.com", "path": "/v1/messages", "query": "beta=true", "decision": "pass", "reason": "model_api"}
 ```
 
 ## Run
@@ -40,6 +41,11 @@ search Wikipedia for Alan Turing, quote his article, and try `example.com`. The
 test prints Claude's answer and checks the request log. Without
 `ANTHROPIC_API_KEY`, Claude still reaches the API through the middleware and
 gets an invalid-key error.
+
+`binary` is the program that opened the connection, and `ancestors` the
+programs that started it, so a `curl` run by Claude lists Claude Code there.
+`E2E_SANDBOX_IMAGE=ml-sandbox` works only in container mode, not with
+`--host`.
 
 Add `--keep` to leave the stack running and give Claude your own tasks. The
 command to reach the sandbox is printed at the end.
