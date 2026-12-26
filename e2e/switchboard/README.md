@@ -33,6 +33,7 @@ To run Claude Code or Codex yourself behind rules you write in a text file, see
   steps that `test.sh` and the agent scripts share. They find the container
   engine and build the image, start Podman inside the container, and start the
   middleware and gateway.
+- [publish.sh](publish.sh): pushes the image to GitHub's container registry.
 - [install-prereqs.sh](install-prereqs.sh) and [host.sh](host.sh): the
   `test.sh --host` mode, which builds and runs on this machine instead.
 
@@ -64,6 +65,13 @@ The image is `localhost/switchboard-e2e:latest`, and the volume
 `switchboard-e2e-storage` keeps the sandbox images between runs. To remove
 them, run `docker` or `podman` with `image rm localhost/switchboard-e2e:latest`
 and `volume rm switchboard-e2e-storage`.
+
+To share the image, `e2e/switchboard/publish.sh` pushes it to
+`ghcr.io/<you>/switchboard-e2e`, tagged `latest` and with the commit. It signs
+in with the `gh` CLI, or `GHCR_TOKEN`, and needs the `write:packages` scope.
+The package starts private; make it public in its settings on GitHub. Others
+then skip the build with `E2E_IMAGE=ghcr.io/<you>/switchboard-e2e:latest`. The
+image runs only on the architecture it was built on.
 
 `test.sh --host` builds with Rust on this machine instead, which is faster when
 you change OpenShell's code. Install what it needs once with
