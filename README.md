@@ -55,7 +55,7 @@ the first rule that matches wins:
 ```text
 allow|disallow METHOD PATTERN
 check METHOD PATTERN SCRIPT
-check POST chatgpt.com/backend-api/codex/* pii_check.py
+check POST chatgpt.com/backend-api/codex/responses pii_check.py
 disallow POST *.google.com/upload*
 allow GET *.google.com
 allow * api.openai.com

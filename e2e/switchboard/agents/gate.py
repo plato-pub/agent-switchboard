@@ -24,7 +24,7 @@ and URL in SWITCHBOARD_METHOD, SWITCHBOARD_HOST and SWITCHBOARD_URL. Exit 0
 lets the request through; any other exit rejects it, with the first line the
 script prints as the reason. A script that crashes or takes longer than
 CHECK_TIMEOUT seconds rejects it too. SCRIPT is looked up beside the access
-file, then on PATH; a .py script runs with this Python.
+file, then beside this file, then on PATH; a .py script runs with this Python.
 
 The service rereads the file every few seconds and keeps the last good rules
 when a new version does not parse. With --policy it prints, instead, a sandbox
@@ -204,8 +204,9 @@ class Rules:
 def run_check(rule, folder, target, body):
     """Run a check rule's script on one request body. Returns (passed, reason)."""
     name, args = rule.script[0], rule.script[1:]
-    path = folder / name
-    found = str(path) if "/" not in name and path.is_file() else shutil.which(name)
+    beside = [folder / name, pathlib.Path(__file__).resolve().parent / name]
+    found = next((str(p) for p in beside if "/" not in name and p.is_file()), None)
+    found = found or shutil.which(name)
     if not found:
         return False, f"script not found: {name}"
     command = [sys.executable, found, *args] if found.endswith(".py") else [found, *args]
