@@ -70,8 +70,12 @@ LOGS="$(mktemp -d "${TMPDIR:-/tmp}/switchboard-e2e.XXXXXX")"
 tty=()
 [[ "$KEEP" -eq 1 && -t 0 ]] && tty=(-it)
 status=0
+# The scripts in this checkout replace the image's copies, so edits to them
+# need no rebuild.
 "$ENGINE" run --rm --name "$NAME" ${tty[@]+"${tty[@]}"} --privileged \
-  -v "$VOLUME:/var/lib/containers" -v "$LOGS:/logs" -e E2E_LOGS=/logs -e E2E_HOST_LOGS="$LOGS" \
+  -v "$VOLUME:/var/lib/containers" -v "$LOGS:/logs" \
+  -v "$(cd "$HERE" && pwd -P):/opt/switchboard/e2e/switchboard:ro" \
+  -e E2E_LOGS=/logs -e E2E_HOST_LOGS="$LOGS" \
   -e KEEP="$KEEP" -e EXEC_PREFIX="$ENGINE exec $NAME" \
   -e E2E_EXAMPLE="$EXAMPLE" \
   ${E2E_SANDBOX_IMAGE:+-e E2E_SANDBOX_IMAGE="$E2E_SANDBOX_IMAGE"} \

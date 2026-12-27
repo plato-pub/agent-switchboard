@@ -3,12 +3,14 @@
 # Which requests the agent may make. Each line is:
 #
 #   allow|disallow METHOD PATTERN
+#   check METHOD PATTERN SCRIPT
 #
 # METHOD is an HTTP method or * for any. PATTERN matches host/path?query; *
 # matches any characters, and a pattern without a / matches the host, any path.
 # Start a pattern with ~ to write a regular expression instead. The first
-# matching rule wins, and a request no rule matches is denied. Edits take
-# effect within a few seconds, without restarting the agent.
+# matching rule wins, and a request no rule matches is denied. A check rule
+# pipes the request body to SCRIPT and allows the request only if SCRIPT exits
+# 0. Edits take effect within a few seconds, without restarting the agent.
 
 # Claude Code: the model API, and signing in with a Claude account.
 allow * api.anthropic.com
@@ -20,6 +22,11 @@ allow * console.anthropic.com
 allow * api.openai.com
 allow * auth.openai.com
 allow * chatgpt.com/backend-api/*
+
+# To reject what looks like personal data on its way to a model, put a check
+# rule above the model's allow rule. pii_check.py is beside this file.
+# check POST chatgpt.com/backend-api/codex/* pii_check.py
+# check POST api.anthropic.com/v1/messages* pii_check.py
 
 # Reading the web: Wikipedia, and nothing that changes it.
 allow GET *.wikipedia.org

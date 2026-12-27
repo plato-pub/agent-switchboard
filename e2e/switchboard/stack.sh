@@ -74,8 +74,11 @@ gateway_id = "$run_id"
 name = "switchboard"
 grpc_endpoint = "http://$HOST:$middleware_port"
 allow_insecure_transport = true
-max_payload_bytes = 262144
-timeout = "5s"
+# The most OpenShell allows: model API requests carry the whole conversation,
+# and a check rule must see all of it. The timeout leaves room for a check
+# script, which gate.py stops after 20 seconds.
+max_payload_bytes = 4194304
+timeout = "30s"
 
 [openshell.drivers.$DRIVER]
 supervisor_image = "$SUPERVISOR_IMAGE"

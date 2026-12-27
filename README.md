@@ -54,6 +54,8 @@ the first rule that matches wins:
 
 ```text
 allow|disallow METHOD PATTERN
+check METHOD PATTERN SCRIPT
+check POST chatgpt.com/backend-api/codex/* pii_check.py
 disallow POST *.google.com/upload*
 allow GET *.google.com
 allow * api.openai.com
@@ -61,7 +63,10 @@ allow * api.openai.com
 
 `METHOD` is an HTTP method or `*`. `PATTERN` matches `host/path?query`, where
 `*` matches anything; without a `/` it matches the host alone. A `~` prefix
-makes it a regular expression. A request no rule matches gets `403`. Edits
+makes it a regular expression. A `check` rule pipes the request body to a
+script, and lets the request through only if the script exits 0; the example
+[pii_check.py](e2e/switchboard/agents/pii_check.py) rejects bodies that look
+like personal data. A request no rule matches gets `403`. Edits
 take effect within seconds, without restarting the agent; pass
 `--access FILE` to use another file. The default allows each agent's model
 API, GET from Wikipedia, and GET from PyPI.

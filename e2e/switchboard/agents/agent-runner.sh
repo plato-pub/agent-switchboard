@@ -30,7 +30,9 @@ case "$AGENT" in
   codex)
     CONFIG_TARGET=/sandbox/.codex
     # Codex's own sandbox cannot run inside OpenShell's, which replaces it.
-    COMMAND=(codex --dangerously-bypass-approvals-and-sandbox)
+    # Uncompressed requests let a check rule read what Codex sends its model.
+    COMMAND=(codex --dangerously-bypass-approvals-and-sandbox
+      -c features.enable_request_compression=false)
     ENVIRONMENT=(--env "CODEX_HOME=$CONFIG_TARGET")
     BINARIES=("/usr/local/lib/node_modules/@openai/codex/**")
     ;;

@@ -9,6 +9,7 @@
 Each line of the file is a rule:
 
     allow|disallow METHOD PATTERN
+    check METHOD PATTERN SCRIPT [ARG...]
 
 METHOD is an HTTP method, or * for any. PATTERN is matched against the
 request's URL without the scheme, host/path?query. In a pattern, * matches any
@@ -17,6 +18,13 @@ pattern that starts with ~ is a Python regular expression instead, matched
 against the whole host/path?query. Blank lines and lines starting with # are
 ignored. The first rule that matches decides; a request no rule matches is
 denied.
+
+A check rule runs SCRIPT with the request body on stdin, and the method, host
+and URL in SWITCHBOARD_METHOD, SWITCHBOARD_HOST and SWITCHBOARD_URL. Exit 0
+lets the request through; any other exit rejects it, with the first line the
+script prints as the reason. A script that crashes or takes longer than
+CHECK_TIMEOUT seconds rejects it too. SCRIPT is looked up beside the access
+file, then on PATH; a .py script runs with this Python.
 
 The service rereads the file every few seconds and keeps the last good rules
 when a new version does not parse. With --policy it prints, instead, a sandbox
@@ -30,12 +38,18 @@ import json
 import os
 import pathlib
 import re
+import shlex
+import shutil
+import subprocess
 import sys
 import threading
 import time
 from dataclasses import dataclass
 
-ACTIONS = {"allow": True, "disallow": False}
+ACTIONS = ("allow", "disallow", "check")
+# Under the gateway's middleware timeout (stack.sh), so a slow script is
+# reported as one.
+CHECK_TIMEOUT = 20
 METHOD = re.compile(r"^(\*|[A-Z]+)$")
 # A host as OpenShell matches it: letters, digits, hyphens and * in dot-separated labels.
 HOST = re.compile(r"^[a-z0-9*-]+(\.[a-z0-9*-]+)*$")
@@ -44,11 +58,12 @@ HOST = re.compile(r"^[a-z0-9*-]+(\.[a-z0-9*-]+)*$")
 @dataclass
 class Rule:
     line: int
-    allow: bool
+    action: str
     method: str
     text: str
     regex: re.Pattern
     host_only: bool
+    script: list
 
     def matches(self, method, host, rest):
         if self.method != "*" and self.method != method:
@@ -72,15 +87,21 @@ def parse(text):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        fields = line.split(maxsplit=2)
-        if len(fields) != 3 or fields[0].lower() not in ACTIONS or not METHOD.match(fields[1].upper()):
-            raise ValueError(f"line {number}: expected 'allow|disallow METHOD PATTERN': {raw}")
-        action, method, pattern = fields
+        action = line.split(maxsplit=1)[0].lower()
+        fields = line.split(maxsplit=3 if action == "check" else 2)
+        if (action not in ACTIONS or len(fields) != (4 if action == "check" else 3)
+                or not METHOD.match(fields[1].upper()) or len(fields[2].split()) != 1):
+            raise ValueError(f"line {number}: expected 'allow|disallow METHOD PATTERN' "
+                             f"or 'check METHOD PATTERN SCRIPT': {raw}")
+        method, pattern = fields[1], fields[2]
         try:
             regex, host_only = compile_pattern(pattern)
+            script = shlex.split(fields[3]) if action == "check" else []
         except re.error as error:
             raise ValueError(f"line {number}: bad regular expression: {error}") from None
-        rules.append(Rule(number, ACTIONS[action.lower()], method.upper(), pattern, regex, host_only))
+        except ValueError as error:
+            raise ValueError(f"line {number}: bad script command: {error}") from None
+        rules.append(Rule(number, action, method.upper(), pattern, regex, host_only, script))
     return rules
 
 
@@ -180,6 +201,29 @@ class Rules:
         return None
 
 
+def run_check(rule, folder, target, body):
+    """Run a check rule's script on one request body. Returns (passed, reason)."""
+    name, args = rule.script[0], rule.script[1:]
+    path = folder / name
+    found = str(path) if "/" not in name and path.is_file() else shutil.which(name)
+    if not found:
+        return False, f"script not found: {name}"
+    command = [sys.executable, found, *args] if found.endswith(".py") else [found, *args]
+    url = target.host + target.path + (f"?{target.query}" if target.query else "")
+    env = dict(os.environ, SWITCHBOARD_METHOD=target.method,
+               SWITCHBOARD_HOST=target.host, SWITCHBOARD_URL=url)
+    try:
+        done = subprocess.run(command, input=body, capture_output=True, env=env,
+                              timeout=CHECK_TIMEOUT, check=False)
+    except subprocess.TimeoutExpired:
+        return False, f"{name} took longer than {CHECK_TIMEOUT}s"
+    except OSError as error:
+        return False, f"{name}: {error}"
+    # Only the first line, cut short: the script may quote the body.
+    first = (done.stdout or done.stderr).decode("utf-8", "replace").strip().split("\n")[0][:200]
+    return done.returncode == 0, first or f"{name} exited {done.returncode}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--access", required=True, help="the access file")
@@ -199,18 +243,28 @@ def main():
         return
 
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-    from middleware_kit import allow, deny, serve
+    from middleware_kit import allow, deny, inspect, serve
 
     rules = Rules(args.access, args.refresh)
+    folder = pathlib.Path(args.access).resolve().parent
 
     def decide(target, context):
         rest = target.path + (f"?{target.query}" if target.query else "")
         rule = rules.decide(target.method, target.host.lower(), rest)
         if rule is None:
             return deny("no_matching_rule")
-        if rule.allow:
+        if rule.action == "allow":
             return allow(f"line {rule.line}: {rule.text}")
-        return deny(f"disallowed_by_line_{rule.line}", rule.text)
+        if rule.action == "disallow":
+            return deny(f"disallowed_by_line_{rule.line}", rule.text)
+
+        def check(body):
+            passed, reason = run_check(rule, folder, target, body)
+            if passed:
+                return allow(f"line {rule.line}: {reason}")
+            return deny(f"rejected_by_line_{rule.line}", reason)
+
+        return inspect(check)
 
     sys.argv = [sys.argv[0], *rest]
     serve("switchboard/access-rules", decide, __doc__.splitlines()[0])

@@ -3,9 +3,9 @@
 """Shared plumbing for the switchboard example middleware services.
 
 An example defines one function, decide(target, context), that returns the
-answer to a request: allow(), deny(...) or respond(...). serve() runs the gRPC
-service that OpenShell calls, prints each decision, and appends it as one JSON
-line to the request log.
+answer to a request: allow(), deny(...), respond(...), or inspect(check) to see
+the request body first. serve() runs the gRPC service that OpenShell calls,
+prints each decision, and appends it as one JSON line to the request log.
 """
 
 import argparse
@@ -22,6 +22,9 @@ import grpc
 from grpc_tools import protoc
 
 PROTO_DIR = pathlib.Path(__file__).resolve().parents[2] / "proto"
+# OpenShell offers a body only to a binding that declares a limit; this is the
+# most it allows. The gateway's max_payload_bytes can lower it.
+MAX_BODY_BYTES = 4 * 1024 * 1024
 CAPABILITIES = [
     "openshell.supervisor-middleware.contract",
     "openshell.supervisor-middleware.http-hooks",
@@ -63,7 +66,7 @@ def allow(reason=""):
 
 def deny(reason_code, reason=""):
     """Refuse the request: the sandbox gets OpenShell's 403 with reason_code."""
-    return "deny", reason_code, pb.HttpRequestHookResult(
+    return "deny", f"{reason_code}: {reason}" if reason else reason_code, pb.HttpRequestHookResult(
         deny=pb.HttpDenial(
             diagnostics=pb.MiddlewareDiagnostics(reason_code=reason_code, reason=reason)
         )
@@ -81,6 +84,23 @@ def respond(status, headers, body, reason=""):
     )
 
 
+def inspect(check):
+    """Decide after reading the request body: check(body) returns allow(),
+    deny(...) or respond(...). A request without a body is checked as empty.
+    A body OpenShell cannot hand over, such as a compressed one, is denied."""
+    return "inspect", check, None
+
+
+def _body_result(answer):
+    """Turn an answer made at preflight into one that ends the body stage."""
+    decision, reason, result = answer
+    if result.HasField("preflight_result"):
+        result = pb.HttpRequestHookResult(
+            whole_body_result=pb.HttpWholeBodyResult(unchanged=pb.HttpUnchanged())
+        )
+    return decision, reason, result
+
+
 class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
     def __init__(self, name, decide, log_path):
         self.name = name
@@ -95,6 +115,7 @@ class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
                 pb.MiddlewareBinding(
                     operation=pb.SUPERVISOR_MIDDLEWARE_OPERATION_HTTP_REQUEST,
                     phase=pb.SUPERVISOR_MIDDLEWARE_PHASE_PRE_CREDENTIALS,
+                    max_payload_bytes=MAX_BODY_BYTES,
                 )
             ],
             extension=ext.PeerMetadata(
@@ -110,16 +131,42 @@ class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
         return pb.ValidateConfigResponse(valid=True)
 
     def EvaluateHttpRequestHook(self, events, context):
-        # Decide at preflight, the first event, then end the exchange.
+        # Decide at preflight, the first event, unless decide() asks for the
+        # body: then ask OpenShell for it whole and decide when it arrives.
+        check = None
         for event in events:
-            if not event.HasField("preflight"):
+            if event.HasField("preflight"):
+                preflight = event.preflight
+                target, request_context = preflight.request.target, preflight.context
+                decision, reason, result = self.decide(target, request_context)
+                if decision == "inspect":
+                    check = reason
+                    limit = preflight.limits.max_whole_body_bytes
+                    if pb.HTTP_BODY_MODE_WHOLE_BODY in preflight.permitted_body_modes and limit:
+                        yield pb.HttpRequestHookResult(preflight_result=pb.HttpPreflightResult(
+                            inspect=pb.HttpInspect(whole_body=pb.HttpWholeBodyMode(max_body_bytes=limit))
+                        ))
+                        continue
+                    decision, reason, result = self._without_body(preflight, check)
+            elif event.HasField("whole_body") and check:
+                decision, reason, result = _body_result(check(event.whole_body.data))
+            else:
                 continue
-            target = event.preflight.request.target
-            request_context = event.preflight.context
-            decision, reason, result = self.decide(target, request_context)
             self._record(target, request_context, decision, reason)
             yield result
             return
+
+    @staticmethod
+    def _without_body(preflight, check):
+        reasons = [
+            pb.HttpBodyUnavailableReason.Name(mode.reason)
+            for mode in preflight.unavailable_body_modes
+            if mode.mode == pb.HTTP_BODY_MODE_WHOLE_BODY
+        ]
+        if reasons == ["HTTP_BODY_UNAVAILABLE_REASON_BODYLESS"]:
+            return check(b"")
+        why = ", ".join(r.removeprefix("HTTP_BODY_UNAVAILABLE_REASON_").lower() for r in reasons)
+        return deny("body_not_inspectable", why or "the body is not offered")
 
     def _record(self, target, context, decision, reason):
         query = f"?{target.query}" if target.query else ""

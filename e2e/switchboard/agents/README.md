@@ -28,6 +28,7 @@ Each line of the access file is a rule:
 
 ```text
 allow|disallow METHOD PATTERN
+check METHOD PATTERN SCRIPT [ARG...]
 ```
 
 - `METHOD` is an HTTP method, or `*` for any.
@@ -52,6 +53,33 @@ allow GET ~github\.com/[^/]+/[^/]+/raw/.*
 
 The sandbox gets `403` with `"error": "middleware_denied"` and a reason code:
 `disallowed_by_line_N` for a `disallow` rule, or `no_matching_rule`.
+
+### Check rules
+
+A `check` rule lets a script decide from the request body. For example, to
+reject anything sent to Codex's model that looks like personal data:
+
+```text
+check POST chatgpt.com/backend-api/codex/* pii_check.py
+check POST api.anthropic.com/v1/messages* pii_check.py
+```
+
+- The script gets the body on stdin, and `SWITCHBOARD_METHOD`,
+  `SWITCHBOARD_HOST` and `SWITCHBOARD_URL` in its environment. Exit 0 lets the
+  request through; any other exit rejects it with `rejected_by_line_N`, and the
+  first line the script prints goes to the request log as the reason. Don't
+  print the data itself.
+- The script runs in the switchboard container, not on your Mac. It is looked
+  up beside the access file first, then on the container's `PATH`. A `.py`
+  script runs with the container's Python 3, which has the standard library
+  but not your packages.
+- A script that crashes, or takes longer than 20 seconds, rejects the request.
+  So does a body OpenShell can't hand over (`body_not_inspectable`): a
+  compressed one, or one over 4 MiB. `codex.sh` turns off Codex's request
+  compression for this reason.
+- [pii_check.py](pii_check.py) is an example: it looks for email addresses, US
+  social security numbers, payment card numbers and US phone numbers, with
+  regular expressions. It's a sketch, not a complete PII detector.
 
 `gate.py` rereads the file every 2 seconds. When the new version has a
 mistake, it keeps the previous rules and says why in `middleware.log`. The
