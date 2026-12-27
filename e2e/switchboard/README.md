@@ -10,7 +10,6 @@ writes every request it decides to a log, one JSON line each.
 | Example | What the middleware does |
 |---|---|
 | [httpbin](examples/httpbin/README.md) (default) | Answers some `https://httpbin.org` calls with fake data, denies one, and lets the rest through. |
-| [wikipedia](examples/wikipedia/README.md) | Lets Claude Code, run with every permission check skipped, search and read Wikipedia and nothing else. |
 
 To run Claude Code or Codex yourself behind rules you write in a text file, see
 [agents](agents/README.md).
@@ -48,7 +47,6 @@ Settings > Resources.
 
 ```shell
 e2e/switchboard/test.sh                       # the httpbin example
-e2e/switchboard/test.sh --example wikipedia   # the wikipedia example
 e2e/switchboard/test.sh --keep                # leave the stack running to try calls yourself
 ```
 

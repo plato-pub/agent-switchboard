@@ -20,8 +20,7 @@ usage() {
 usage: $0 [--example NAME] [--keep] [--host]
 
   --example NAME
-           Example to run, a folder under examples/: httpbin (default) or
-           wikipedia.
+           Example to run, a folder under examples/ (default: httpbin).
   --keep   Leave the stack running after the checks; Ctrl-C stops it.
   --host   Build and run on this machine instead of in a container; needs the
            tools install-prereqs.sh installs.
@@ -36,7 +35,6 @@ Environment:
                      docker.io/library/buildpack-deps:bookworm-curl). The name
                      ml-sandbox builds e2e/ml-sandbox, which has Claude Code,
                      inside the container.
-  ANTHROPIC_API_KEY  API key for the wikipedia example's Claude Code run.
 
 The first run builds everything from source, which takes 30 minutes or more
 with 4 GiB of memory for the container engine. Later runs reuse the build
@@ -75,7 +73,7 @@ status=0
 "$ENGINE" run --rm --name "$NAME" ${tty[@]+"${tty[@]}"} --privileged \
   -v "$VOLUME:/var/lib/containers" -v "$LOGS:/logs" -e E2E_LOGS=/logs -e E2E_HOST_LOGS="$LOGS" \
   -e KEEP="$KEEP" -e EXEC_PREFIX="$ENGINE exec $NAME" \
-  -e E2E_EXAMPLE="$EXAMPLE" -e ANTHROPIC_API_KEY \
+  -e E2E_EXAMPLE="$EXAMPLE" \
   ${E2E_SANDBOX_IMAGE:+-e E2E_SANDBOX_IMAGE="$E2E_SANDBOX_IMAGE"} \
   "$IMAGE" || status=$?
 exit "$status"

@@ -18,7 +18,6 @@
 #   HOST               non-loopback IPv4 address that sandboxes can reach
 #   DRIVER_CONFIG      optional extra lines for the driver's gateway.toml table
 #   E2E_SANDBOX_IMAGE  optional sandbox image with curl at /usr/bin/curl
-#   ANTHROPIC_API_KEY  optional, for examples that run Claude Code
 #   KEEP               1 leaves the stack running after the checks
 #   E2E_LOGS           optional log directory; E2E_HOST_LOGS is its name to print.
 #                      After a pass it keeps only requests.jsonl, the request log.
