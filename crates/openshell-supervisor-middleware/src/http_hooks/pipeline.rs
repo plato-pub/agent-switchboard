@@ -766,8 +766,6 @@ pub(super) async fn open_stage(
     }
 }
 
-/// Deadline of one preflight exchange: the binding timeout, bounded by the
-/// chain deadline.
 /// Time the chain may spend before every stage has answered its preflight:
 /// [`MAX_MIDDLEWARE_CHAIN_TIMEOUT`], or the longest stage timeout if that is
 /// longer.
@@ -778,6 +776,8 @@ pub(super) fn chain_timeout(described: &[DescribedChainEntry]) -> Duration {
         .fold(MAX_MIDDLEWARE_CHAIN_TIMEOUT, Duration::max)
 }
 
+/// Deadline of one preflight exchange: the binding timeout, bounded by the
+/// chain deadline.
 pub(super) fn preflight_deadline(
     entry: &DescribedChainEntry,
     chain_deadline: Instant,
@@ -1779,7 +1779,7 @@ async fn drive_stage(
         begin_head = shared
             .head_source
             .current_headers(&begin_head, upstream.output_body_bytes);
-        let deadline = Instant::now() + MAX_MIDDLEWARE_CHAIN_TIMEOUT;
+        let deadline = Instant::now() + MAX_MIDDLEWARE_CHAIN_TIMEOUT.max(entry.timeout());
         *permit =
             Some(
                 shared.admission.acquire(deadline).await.ok_or_else(|| {
@@ -2571,26 +2571,20 @@ fn supplied_response(
         .into_iter()
         .partition(|header| header.name == "content-length");
     let content_length = match lengths.as_slice() {
-        [] => None,
-        [length] if status != 204 && length.value.bytes().all(|b| b.is_ascii_digit()) => {
-            match length.value.parse::<u64>() {
-                Ok(stated) if response.body.is_empty() || stated == response.body.len() as u64 => {
-                    Some(stated)
-                }
-                _ => {
-                    return entry_failure(
-                        entry,
-                        InvalidResult("supplied_response_content_length_invalid"),
-                    );
-                }
-            }
-        }
-        _ => {
-            return entry_failure(
-                entry,
-                InvalidResult("supplied_response_content_length_invalid"),
-            );
-        }
+        [] => Some(None),
+        [length] if status != 204 && length.value.bytes().all(|b| b.is_ascii_digit()) => length
+            .value
+            .parse::<u64>()
+            .ok()
+            .filter(|&stated| response.body.is_empty() || stated == response.body.len() as u64)
+            .map(Some),
+        _ => None,
+    };
+    let Some(content_length) = content_length else {
+        return entry_failure(
+            entry,
+            InvalidResult("supplied_response_content_length_invalid"),
+        );
     };
     let reason_code = nonempty(&diagnostics.reason_code);
     let mut retained = HttpStageDiagnostics::default();

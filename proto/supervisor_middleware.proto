@@ -194,9 +194,9 @@ message HttpResponseHookEvent {
 
 // HTTP hooks. One ordered result in a HttpHooks.EvaluateHttpRequestHook
 // stream. Preflight requires preflight_result, deny, or respond. WHOLE_BODY
-// ends with whole_body_result, deny, or respond. DUPLEX sends output_start before any
-// output_chunk, even for an empty output, and ends with finish or deny. An
-// unset or unknown result fails the exchange closed.
+// ends with whole_body_result, deny, or respond. DUPLEX sends output_start
+// before any output_chunk, even for an empty output, and ends with finish or
+// deny. An unset or unknown result fails the exchange closed.
 //
 // A service may close its result stream right after the result that ends its
 // part in the exchange (continue_without_body, whole_body_result, finish,
@@ -369,9 +369,9 @@ message HttpResponsePreflightHead {
 // Limits for one stage exchange. max_whole_body_bytes is 0 unless WHOLE_BODY
 // is permitted, and max_chunk_bytes is 0 when no body mode is permitted.
 // DUPLEX has no total deadline, and no total byte cap unless
-// max_output_body_bytes is set. WHOLE_BODY has 2 minutes to receive, process,
-// and deliver one body, and each body exchange is also bounded by the binding
-// timeout.
+// max_output_body_bytes is set. WHOLE_BODY has 2 minutes, or the binding
+// timeout if longer, to receive, process, and deliver one body, and each body
+// exchange is also bounded by the binding timeout.
 message HttpBodyLimits {
   // Largest input_chunk and output_chunk payload.
   uint64 max_chunk_bytes = 1;

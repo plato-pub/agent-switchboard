@@ -108,6 +108,16 @@ fn answer(body: &[u8]) -> HttpSuppliedResponse {
     }
 }
 
+/// An answer without a body that also sets one header.
+fn answer_with(name: &str, value: &str) -> HttpSuppliedResponse {
+    let mut response = answer(b"");
+    response.headers.push(HttpHeader {
+        name: name.into(),
+        value: value.into(),
+    });
+    response
+}
+
 #[tonic::async_trait]
 impl InProcessMiddleware for AnsweringStage {
     async fn describe(&self) -> MiddlewareManifest {
@@ -333,11 +343,7 @@ async fn service_answers_at_preflight() {
 
 #[tokio::test]
 async fn answer_to_head_states_the_full_length() {
-    let mut response = answer(b"");
-    response.headers.push(HttpHeader {
-        name: "Content-Length".into(),
-        value: "1234".into(),
-    });
+    let response = answer_with("Content-Length", "1234");
     let (response, forwarded) = exchange_request(
         b"HEAD /v1/items HTTP/1.1\r\nHost: api.example.test\r\nConnection: close\r\n\r\n",
         MIDDLEWARE,
@@ -450,30 +456,22 @@ fn audit_records_which_stage_answered() {
 
 #[tokio::test]
 async fn unsafe_answers_fail_closed() {
-    let header = |name: &str, value: &str| {
-        let mut response = answer(b"");
-        response.headers.push(HttpHeader {
-            name: name.into(),
-            value: value.into(),
-        });
-        response
-    };
     for (name, response, failure_code) in [
         (
             "header injection",
-            header("X-Note", "a\r\nSet-Cookie: s=1"),
+            answer_with("X-Note", "a\r\nSet-Cookie: s=1"),
             "header_mutation_unsafe_value",
         ),
         (
             "framing header",
-            header("Transfer-Encoding", "chunked"),
+            answer_with("Transfer-Encoding", "chunked"),
             "header_mutation_protected_header",
         ),
         (
             "wrong length",
             HttpSuppliedResponse {
                 body: b"abc".to_vec(),
-                ..header("Content-Length", "5")
+                ..answer_with("Content-Length", "5")
             },
             "middleware_lifecycle_violation",
         ),
