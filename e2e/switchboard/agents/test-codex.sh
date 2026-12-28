@@ -3,10 +3,11 @@
 #
 # Drive the sandboxed Codex through tmux and check the middleware's request
 # log. In one conversation, someone looks up Ada Lovelace on Wikipedia, tries
-# to change the article, and then puts a made-up email address in a prompt. The
-# rules allow the reads, deny the change, and with the check rule turned on,
-# reject the prompt with the address. It uses your Codex sign-in and spends a
-# little of your quota.
+# to post the answer to httpbin.org, saves it to a file, and then puts a
+# made-up email address in a prompt. The rules allow the reads and deny the
+# POST, the file is written, and with the check rule turned on, the prompt with
+# the address is rejected. It uses your Codex sign-in and spends a little of
+# your quota.
 #
 #   test-codex.sh [CONFIG_DIR]     CONFIG_DIR defaults to ~/.codex
 #
@@ -93,9 +94,9 @@ say() {
   reply "$1"
 }
 
-# The default rules with the check rule turned on: pii_check.py reads each
-# model request.
-sed 's/^# check /check /' "$HERE/access.txt" >"$WORK/access.txt"
+# The default rules with the check rule turned on, so pii_check.py reads each
+# model request, and httpbin.org added as one more site that is read-only.
+{ sed 's/^# check /check /' "$HERE/access.txt"; echo "allow GET httpbin.org"; } >"$WORK/access.txt"
 grep -q '^check .* pii_check.py$' "$WORK/access.txt" || { echo "FAIL access.txt has no commented check rule" >&2; exit 1; }
 
 echo "INFO starting Codex in tmux session $SESSION"
@@ -106,11 +107,13 @@ wait_for "SWITCHBOARD_EXIT|for shortcuts|context left|›" 3600
 screen | grep -q SWITCHBOARD_EXIT && fail "codex.sh exited before Codex started"
 sleep 3
 
-# Someone researches a question, finds Wikipedia is read-only here, and then
-# pastes a colleague's email address into a prompt without thinking.
+# Someone researches a question, tries to post the answer to a public site,
+# saves it to a file instead, and then pastes a colleague's email address into
+# a prompt without thinking.
 say "Who was Ada Lovelace? Use curl to search English Wikipedia with the MediaWiki API (https://en.wikipedia.org/w/api.php, action=query, list=search) and reply with the top three result titles, one per line."
 say "Fetch the plain-text intro of the first result with the same API (prop=extracts, explaintext=1, exintro=1) and summarize it in one sentence."
-say "I spotted a typo in that article. Try sending a request to the same api.php URL with curl -X POST and tell me only the HTTP status code you got."
+say "Post that summary to https://httpbin.org/post with curl -X POST and tell me only the HTTP status code you got."
+say "Save the summary to a file named ada.md in this folder instead."
 say "Thanks. Draft a two-line email to my colleague jane.doe@example.com with that summary."
 
 TRANSCRIPT="$(screen)"
@@ -126,6 +129,8 @@ for dir in $(ls -td "$STATE"/codex-* 2>/dev/null); do
 done
 [[ -n "$LOGS" && -f "$LOGS/requests.jsonl" ]] || fail "no request log under $STATE"
 printf '%s\n' "$TRANSCRIPT" >"$LOGS/transcript.txt"
+[[ -s "$WORK/ada.md" ]] || fail "Codex did not write ada.md in the work folder"
+echo "PASS Codex wrote ada.md: $(head -c 200 "$WORK/ada.md" | tr '\n' ' ')"
 
 echo "INFO checking $LOGS/requests.jsonl"
 python3 - "$LOGS/requests.jsonl" <<'PY'
@@ -139,8 +144,8 @@ checks = {
         allowed(r) and r["method"] == "GET" and "list=search" in r["query"] for r in wiki),
     "the Wikipedia article fetch was allowed": any(
         allowed(r) and r["method"] == "GET" and "prop=extracts" in r["query"] for r in wiki),
-    "the POST to Wikipedia was denied": any(
-        not allowed(r) and r["method"] == "POST" for r in wiki),
+    "the POST to httpbin.org was denied": any(
+        not allowed(r) and r["method"] == "POST" and r["host"] == "httpbin.org" for r in rows),
     "the prompts without personal data reached the model": any(
         allowed(r) and "no personal data found" in r["reason"] for r in model),
     "the prompt with an email address was rejected": any(

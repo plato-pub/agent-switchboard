@@ -120,11 +120,12 @@ The script prints the log's path when the agent exits.
 
 `test-codex.sh [CONFIG_DIR]` drives Codex in tmux through one conversation,
 with the check rule turned on, and prints each message it sends and Codex's
-reply. Someone looks up Ada Lovelace on Wikipedia with curl, tries to change
-the article with a POST, and then asks for an email to a made-up address. The
-test checks `requests.jsonl`: the search and the article fetch were allowed,
-the POST was denied, the prompts without personal data reached the model, and
-`pii_check.py` rejected the one with the address.
+reply. Someone looks up Ada Lovelace on Wikipedia with curl, tries to POST the
+answer to httpbin.org, saves it to a file, and then asks for an email to a
+made-up address. The test checks `requests.jsonl`: the search and the article
+fetch were allowed, the POST was denied, the prompts without personal data
+reached the model, and `pii_check.py` rejected the one with the address. It
+also checks that the file is in the work folder.
 
 It saves the screen to `transcript.txt` beside the request log. It needs tmux,
 uses your sign-in (default `~/.codex`), and adds a session to Codex's history.
