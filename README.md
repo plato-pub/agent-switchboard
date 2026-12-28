@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# OpenShell Switchboard
+# Agent Switchboard
 
 A fork of [OpenShell](README.openshell.md) that puts an external gRPC service
 in charge of a sandbox's outgoing HTTP calls. OpenShell's supervisor
