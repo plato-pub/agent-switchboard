@@ -68,12 +68,26 @@ wait_idle() {
   done
 }
 
+# reply PROMPT: what the screen shows after the prompt: Codex's commands and
+# answer, up to the input box.
+reply() {
+  screen | awk -v start="${1:0:40}" '
+    index($0, start) { text = ""; found = 1; prompt = 1; next }
+    prompt && /^[[:space:]]*$/ { prompt = 0; next }   # the rest of a wrapped prompt
+    found && !prompt && /^›/ { exit }                  # the input box
+    found && !prompt { text = text $0 "\n" }
+    END { printf "%s", text }' | sed -e '/^[ ─]*$/d' -e 's/^/     /'
+}
+
+# say PROMPT: send one message and print it, then Codex's reply.
 say() {
-  echo "INFO > $1"
+  echo "SENT     $1"
   tmux send-keys -t "$SESSION" -l "$1"
   sleep 1
   tmux send-keys -t "$SESSION" Enter
   wait_idle
+  echo "RECEIVED"
+  reply "$1"
 }
 
 echo "INFO starting Codex in tmux session $SESSION"
