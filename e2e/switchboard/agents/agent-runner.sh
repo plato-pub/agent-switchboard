@@ -43,12 +43,22 @@ esac
 source "$HERE/setup.sh" >>"$LOGS/setup.log"
 source "$HERE/stack.sh"
 
-# On a Linux host the mounted folders keep their owner's uid, so give the
-# sandbox user that uid. Docker Desktop and Podman machines show them as root
-# but let any user write.
+# sandbox_image: build e2e/ml-sandbox in this Podman unless the storage volume
+# already has it, and print its name. On a Linux host the mounted folders keep
+# their owner's uid, so give the sandbox user that uid. Docker Desktop and
+# Podman machines show them as root but let any user write.
 sandbox_image() {
-  local image owner
-  image="$(ml_sandbox_image)"
+  local image=localhost/ml-sandbox:latest owner log status=0
+  if ! podman image exists "$image"; then
+    echo "INFO building the ml-sandbox image (a few minutes the first time)" >&2
+    log="$(mktemp)"
+    # Show each Dockerfile step so a long download does not look stuck.
+    podman build -t "$image" "$HERE/../ml-sandbox" 2>&1 | tee "$log" |
+      { grep --line-buffered '^STEP' || true; } | sed -u 's/^/     /' >&2 || status=$?
+    [[ "$status" == 0 ]] ||
+      { echo "FAIL building the ml-sandbox image:" >&2; tail -20 "$log" >&2; exit 1; }
+    rm -f "$log"
+  fi
   owner="$(stat -c %u /agent/work)"
   if [[ "$owner" != 0 ]]; then
     local derived="$image-uid$owner"
@@ -110,7 +120,5 @@ WATCHER_PID=$!
 
 tty=(--no-tty)
 [[ -t 0 && -t 1 ]] && tty=(--tty)
-status=0
 "${CLI[@]}" sandbox exec --name "$SANDBOX_NAME" "${tty[@]}" --workdir "$WORKDIR" "${ENVIRONMENT[@]}" \
-  -- "${COMMAND[@]}" "$@" || status=$?
-exit "$status"
+  -- "${COMMAND[@]}" "$@"

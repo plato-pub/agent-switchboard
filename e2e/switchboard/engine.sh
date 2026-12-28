@@ -44,17 +44,12 @@ EOF
   exit 1
 }
 
-memory_bytes() {
-  if [[ "$ENGINE" == podman ]]; then
-    podman info --format '{{.Host.MemTotal}}'
-  else
-    docker info --format '{{.MemTotal}}'
-  fi
-}
-
+# memory_gib: the engine's memory, or 0 if unknown. A VM set to 4 GiB reports a
+# little less, so round to the nearest GiB.
 memory_gib() {
-  # A VM set to 4 GiB reports a little less, so round to the nearest GiB.
-  echo $(( ($(memory_bytes 2>/dev/null || echo 0) + 536870912) / 1073741824 ))
+  local format='{{.MemTotal}}'
+  [[ "$ENGINE" == podman ]] && format='{{.Host.MemTotal}}'
+  echo $(( ($("$ENGINE" info --format "$format" 2>/dev/null || echo 0) + 536870912) / 1073741824 ))
 }
 
 # raise_machine_memory: give the Podman machine (macOS, Windows) 4 GiB. It

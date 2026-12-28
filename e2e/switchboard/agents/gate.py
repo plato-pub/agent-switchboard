@@ -19,15 +19,14 @@ against the whole host/path?query. Blank lines and lines starting with # are
 ignored. The first rule that matches decides; a request no rule matches is
 denied.
 
-A check rule runs SCRIPT with the request body on stdin, and the method, host
-and URL in SWITCHBOARD_METHOD, SWITCHBOARD_HOST and SWITCHBOARD_URL. Exit 0
-lets the request through; any other exit rejects it, with the first line the
-script prints as the reason. A script that crashes or takes longer than
-CHECK_TIMEOUT seconds rejects it too. SCRIPT is looked up beside the access
-file, then beside this file, then on PATH; a .py script runs with this Python.
+A check rule runs SCRIPT with the request body on stdin. Exit 0 lets the
+request through; any other exit rejects it, with the first line the script
+prints as the reason. A script that crashes or takes longer than CHECK_TIMEOUT
+seconds rejects it too. SCRIPT is looked up beside the access file, then beside
+this file, then on PATH; a .py script runs with this Python.
 
-The service rereads the file every few seconds and keeps the last good rules
-when a new version does not parse. With --policy it prints, instead, a sandbox
+The service rereads the file every REFRESH seconds and keeps the last good
+rules when a new version does not parse. With --policy it prints, instead, a sandbox
 policy that lets requests to the hosts the rules name reach the middleware.
 
 Run with: uv run gate.py --access access.txt --port 50051 --log requests.jsonl
@@ -50,6 +49,7 @@ ACTIONS = ("allow", "disallow", "check")
 # Under the gateway's middleware timeout (stack.sh), so a slow script is
 # reported as one.
 CHECK_TIMEOUT = 20
+REFRESH = 2
 METHOD = re.compile(r"^(\*|[A-Z]+)$")
 # A host as OpenShell matches it: letters, digits, hyphens and * in dot-separated labels.
 HOST = re.compile(r"^[a-z0-9*-]+(\.[a-z0-9*-]+)*$")
@@ -65,10 +65,10 @@ class Rule:
     host_only: bool
     script: list
 
-    def matches(self, method, host, rest):
+    def matches(self, method, host, url):
         if self.method != "*" and self.method != method:
             return False
-        return bool(self.regex.fullmatch(host if self.host_only else host + rest))
+        return bool(self.regex.fullmatch(host if self.host_only else url))
 
 
 def compile_pattern(pattern):
@@ -163,19 +163,18 @@ def policy(rules, binaries):
 
 
 class Rules:
-    """The current rules, reread from the access file every few seconds."""
+    """The current rules, reread from the access file every REFRESH seconds."""
 
-    def __init__(self, path, interval):
+    def __init__(self, path):
         self.path = path
         self.rules = []
         self.stamp = None
-        self.lock = threading.Lock()
         self.reload()
-        threading.Thread(target=self._watch, args=(interval,), daemon=True).start()
+        threading.Thread(target=self._watch, daemon=True).start()
 
-    def _watch(self, interval):
+    def _watch(self):
         while True:
-            time.sleep(interval)
+            time.sleep(REFRESH)
             self.reload()
 
     def reload(self):
@@ -188,20 +187,15 @@ class Rules:
         except (OSError, ValueError) as error:
             print(f"gate: keeping the previous rules: {error}", flush=True)
             return
-        with self.lock:
-            self.rules, self.stamp = rules, stamp
+        self.rules, self.stamp = rules, stamp
         print(f"gate: loaded {len(rules)} rules from {self.path}", flush=True)
 
-    def decide(self, method, host, rest):
-        with self.lock:
-            rules = self.rules
-        for rule in rules:
-            if rule.matches(method, host, rest):
-                return rule
-        return None
+    def match(self, method, host, url):
+        """The first rule that matches the request, or None."""
+        return next((rule for rule in self.rules if rule.matches(method, host, url)), None)
 
 
-def run_check(rule, folder, target, body):
+def run_check(rule, folder, body):
     """Run a check rule's script on one request body. Returns (passed, reason)."""
     name, args = rule.script[0], rule.script[1:]
     beside = [folder / name, pathlib.Path(__file__).resolve().parent / name]
@@ -210,11 +204,8 @@ def run_check(rule, folder, target, body):
     if not found:
         return False, f"script not found: {name}"
     command = [sys.executable, found, *args] if found.endswith(".py") else [found, *args]
-    url = target.host + target.path + (f"?{target.query}" if target.query else "")
-    env = dict(os.environ, SWITCHBOARD_METHOD=target.method,
-               SWITCHBOARD_HOST=target.host, SWITCHBOARD_URL=url)
     try:
-        done = subprocess.run(command, input=body, capture_output=True, env=env,
+        done = subprocess.run(command, input=body, capture_output=True,
                               timeout=CHECK_TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
         return False, f"{name} took longer than {CHECK_TIMEOUT}s"
@@ -232,7 +223,6 @@ def main():
                         help="print a sandbox policy for the hosts the rules name, as JSON, and exit")
     parser.add_argument("--binary", action="append", default=[],
                         help="with --policy, a program the policy lets connect; repeatable")
-    parser.add_argument("--refresh", type=float, default=2.0, help="seconds between rereads")
     args, rest = parser.parse_known_args()
 
     if args.policy:
@@ -244,14 +234,13 @@ def main():
         return
 
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-    from middleware_kit import allow, deny, inspect, serve
+    from middleware_kit import allow, deny, inspect, serve, url
 
-    rules = Rules(args.access, args.refresh)
+    rules = Rules(args.access)
     folder = pathlib.Path(args.access).resolve().parent
 
     def decide(target, context):
-        rest = target.path + (f"?{target.query}" if target.query else "")
-        rule = rules.decide(target.method, target.host.lower(), rest)
+        rule = rules.match(target.method, target.host.lower(), url(target))
         if rule is None:
             return deny("no_matching_rule")
         if rule.action == "allow":
@@ -260,7 +249,7 @@ def main():
             return deny(f"disallowed_by_line_{rule.line}", rule.text)
 
         def check(body):
-            passed, reason = run_check(rule, folder, target, body)
+            passed, reason = run_check(rule, folder, body)
             if passed:
                 return allow(f"line {rule.line}: {reason}")
             return deny(f"rejected_by_line_{rule.line}", reason)

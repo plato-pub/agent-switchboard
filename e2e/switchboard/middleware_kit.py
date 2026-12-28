@@ -6,6 +6,9 @@ An example defines one function, decide(target, context), that returns the
 answer to a request: allow(), deny(...), respond(...), or inspect(check) to see
 the request body first. serve() runs the gRPC service that OpenShell calls,
 prints each decision, and appends it as one JSON line to the request log.
+
+An answer is a tuple: the decision's name, the reason to log, and the result
+for OpenShell.
 """
 
 import argparse
@@ -59,7 +62,7 @@ ext, pb, rpc = _load_protos()
 
 def allow(reason=""):
     """Let the request continue to its server unchanged."""
-    return "pass", reason, pb.HttpRequestHookResult(
+    return "allow", reason, pb.HttpRequestHookResult(
         preflight_result=pb.HttpPreflightResult(continue_without_body=pb.HttpContinue())
     )
 
@@ -73,9 +76,9 @@ def deny(reason_code, reason=""):
     )
 
 
-def respond(status, headers, body, reason=""):
+def respond(status, headers, body):
     """Answer the request here; it never reaches its server."""
-    return "fake", reason, pb.HttpRequestHookResult(
+    return "respond", "", pb.HttpRequestHookResult(
         respond=pb.HttpSuppliedResponse(
             status_code=status,
             headers=[pb.HttpHeader(name=n, value=v) for n, v in headers.items()],
@@ -91,14 +94,9 @@ def inspect(check):
     return "inspect", check, None
 
 
-def _body_result(answer):
-    """Turn an answer made at preflight into one that ends the body stage."""
-    decision, reason, result = answer
-    if result.HasField("preflight_result"):
-        result = pb.HttpRequestHookResult(
-            whole_body_result=pb.HttpWholeBodyResult(unchanged=pb.HttpUnchanged())
-        )
-    return decision, reason, result
+def url(target):
+    """A request's URL without the scheme, host/path?query, the host in lowercase."""
+    return target.host.lower() + target.path + (f"?{target.query}" if target.query else "")
 
 
 class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
@@ -149,7 +147,12 @@ class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
                         continue
                     decision, reason, result = self._without_body(preflight, check)
             elif event.HasField("whole_body") and check:
-                decision, reason, result = _body_result(check(event.whole_body.data))
+                decision, reason, result = check(event.whole_body.data)
+                # allow() is the answer to a preflight; the body stage has its own.
+                if decision == "allow":
+                    result = pb.HttpRequestHookResult(
+                        whole_body_result=pb.HttpWholeBodyResult(unchanged=pb.HttpUnchanged())
+                    )
             else:
                 continue
             self._record(target, request_context, decision, reason)
@@ -169,8 +172,7 @@ class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
         return deny("body_not_inspectable", why or "the body is not offered")
 
     def _record(self, target, context, decision, reason):
-        query = f"?{target.query}" if target.query else ""
-        print(f"{decision} {target.method} {target.host}{target.path}{query}", flush=True)
+        print(f"{decision} {target.method} {url(target)}", flush=True)
         if not self.log_path:
             return
         entry = {

@@ -2,7 +2,6 @@
 # Build context exclusions for e2e/switchboard/Containerfile (context: repo root).
 .git
 **/target
-.cache
 .venv
 **/node_modules
 deploy/docker/.build

@@ -38,24 +38,6 @@ export DRIVER=podman
 export SUPERVISOR_IMAGE
 export SANDBOX_RUNTIME="$BIN/openshell-sandbox"
 export MIDDLEWARE_PYTHON=/opt/middleware/bin/python
-export HOST="${E2E_HOST:-$(ip route get 1.1.1.1 | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')}"
+HOST="$(ip route get 1.1.1.1 | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')"
+export HOST
 export DRIVER_CONFIG="socket_path = \"$SOCKET\""
-
-# ml_sandbox_image: build e2e/ml-sandbox in this Podman unless the storage
-# volume already has it, and print its name.
-ml_sandbox_image() {
-  local image=localhost/ml-sandbox:latest
-  if ! podman image exists "$image"; then
-    echo "INFO building the ml-sandbox image (a few minutes the first time)" >&2
-    local log
-    log="$(mktemp)"
-    # Show each Dockerfile step so a long download does not look stuck.
-    local status=0
-    podman build -t "$image" /opt/switchboard/e2e/ml-sandbox 2>&1 | tee "$log" |
-      { grep --line-buffered '^STEP' || true; } | sed -u 's/^/     /' >&2 || status=$?
-    [[ "$status" == 0 ]] ||
-      { echo "FAIL building the ml-sandbox image:" >&2; tail -20 "$log" >&2; exit 1; }
-    rm -f "$log"
-  fi
-  echo "$image"
-}

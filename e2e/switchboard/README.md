@@ -4,7 +4,7 @@
 
 Each example runs a sandbox whose outgoing HTTP requests go to a small gRPC
 middleware service before they leave OpenShell. The service decides each
-request: let it through, answer it with its own data, or deny it. It also
+request: allow it, answer it with its own data, or deny it. It also
 writes every request it decides to a log, one JSON line each.
 
 | Example | What the middleware does |
@@ -33,8 +33,6 @@ To run Claude Code or Codex yourself behind rules you write in a text file, see
   engine and build the image, start Podman inside the container, and start the
   middleware and gateway.
 - [publish.sh](publish.sh): pushes the image to GitHub's container registry.
-- [install-prereqs.sh](install-prereqs.sh) and [host.sh](host.sh): the
-  `test.sh --host` mode, which builds and runs on this machine instead.
 
 ## Run
 
@@ -71,16 +69,8 @@ The package starts private; make it public in its settings on GitHub. Others
 then skip the build with `E2E_IMAGE=ghcr.io/<you>/switchboard-e2e:latest`. The
 image runs only on the architecture it was built on.
 
-`test.sh --host` builds with Rust on this machine instead, which is faster when
-you change OpenShell's code. Install what it needs once with
-`e2e/switchboard/install-prereqs.sh` (macOS with Homebrew, or Debian/Ubuntu;
-`--check` reports without installing).
-
 The sandbox image is `buildpack-deps:bookworm-curl`, the official Debian image
-with `curl`. Set `E2E_SANDBOX_IMAGE` to use another image whose `curl` is at
-`/usr/bin/curl`, or to `ml-sandbox` to build [e2e/ml-sandbox](../ml-sandbox)
-inside the container. Alpine-based images, such as `curlimages/curl`, did not
-start as sandboxes in our runs. Run `test.sh --help` for the other settings.
+with `curl`. Run `test.sh --help` for the settings.
 
 To add an example, copy one under `examples/` and change its `decide()`,
 policy, and checks.

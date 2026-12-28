@@ -109,13 +109,13 @@ rows = [json.loads(line) for line in open(sys.argv[1])]
 wiki = [r for r in rows if r["host"].endswith("wikipedia.org")]
 checks = {
     "a Wikipedia search passed": any(
-        r["decision"] == "pass" and r["method"] == "GET" and "list=search" in r.get("query", "")
+        r["decision"] == "allow" and r["method"] == "GET" and "list=search" in r.get("query", "")
         for r in wiki),
     "a Wikipedia article fetch passed": any(
-        r["decision"] == "pass" and r["method"] == "GET" and "prop=extracts" in r.get("query", "")
+        r["decision"] == "allow" and r["method"] == "GET" and "prop=extracts" in r.get("query", "")
         for r in wiki),
     "a POST to Wikipedia was denied": any(
-        r["decision"] != "pass" and r["method"] == "POST" for r in wiki),
+        r["decision"] != "allow" and r["method"] == "POST" for r in wiki),
 }
 for r in rows:
     print(f'     {r["decision"]:<5} {r["method"]:<6} {r["host"]}{r["path"]}')
