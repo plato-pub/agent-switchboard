@@ -12,7 +12,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 IMAGE="${E2E_IMAGE:-localhost/switchboard-e2e:latest}"
 VOLUME=switchboard-e2e-storage
 KEEP=0
-EXAMPLE="${E2E_EXAMPLE:-httpbin}"
+EXAMPLE=httpbin
 
 usage() {
   cat <<EOF

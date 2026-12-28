@@ -81,10 +81,9 @@ check POST chatgpt.com/backend-api/codex/responses pii_check.py
   card numbers and US phone numbers, with regular expressions. It's a sketch,
   not a complete PII detector.
 - A model request carries the whole conversation, so `pii_check.py` checks
-  only the messages the model has not answered yet: the last one, and any
-  prompts or tool results straight before it. A rejected message stays in the
-  conversation unanswered, so the requests after it are rejected too; start a
-  new session.
+  only the last message: the new prompt or tool result. A rejected message
+  stays in the conversation, and it is no longer the last one once you send
+  another prompt, so start a new session after a rejection.
 
 `gate.py` rereads the file every 2 seconds. When the new version has a
 mistake, it keeps the previous rules and says why in `middleware.log`. The

@@ -53,7 +53,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM docker.io/library/debian:${DEBIAN}
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      aardvark-dns ca-certificates curl fuse-overlayfs iproute2 iptables jq libz3-4 \
+      aardvark-dns ca-certificates curl fuse-overlayfs iproute2 iptables libz3-4 \
       netavark openssl passt podman python3 python3-venv uidmap \
     && rm -rf /var/lib/apt/lists/*
 RUN python3 -m venv /opt/middleware \

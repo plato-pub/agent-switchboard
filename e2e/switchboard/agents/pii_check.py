@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exit 1 if the newest messages of a model request look like personal data.
+"""Exit 1 if the last message of a model request looks like personal data.
 
 An example script for a check rule in an access file:
 
@@ -8,9 +8,9 @@ An example script for a check rule in an access file:
 
 It reads a request to OpenAI's Responses API, which Codex uses, or Chat
 Completions API from stdin. A model request carries the whole conversation, so
-it checks only what the model has not answered yet: the last message, and any
-straight before it that are also prompts or tool results. Earlier messages
-passed this check when they were new. A body in another format is rejected.
+it checks only the last message, which is the new prompt or tool result:
+earlier messages were the last one in an earlier request. A body in another
+format is rejected.
 
 It looks for email addresses, US social security numbers, payment card numbers
 that pass the Luhn check, and US phone numbers. It prints the kinds it found,
@@ -42,12 +42,6 @@ def luhn(digits):
     return total % 10 == 0
 
 
-def is_new(message):
-    """True for a prompt or a tool result, false for anything the model wrote."""
-    return (message.get("role") in ("user", "developer", "system", "tool")
-            or str(message.get("type", "")).endswith("_output"))
-
-
 def strings(value):
     """Every string in a message's content: plain, or in a list of parts."""
     if isinstance(value, str):
@@ -60,27 +54,20 @@ def strings(value):
             yield from strings(value.get(key))
 
 
-def new_text(body):
-    """The text of the messages at the end of the request that the model has
-    not answered. Raises ValueError for a body in another format."""
+def last_message(body):
+    """The text of a request's last message. Raises ValueError for a body in
+    another format."""
     request = json.loads(body)
-    # Responses API: input. Chat Completions API: messages.
+    # Responses API: input, a string or a list. Chat Completions API: messages.
     messages = request.get("input", request.get("messages")) if isinstance(request, dict) else None
-    if isinstance(messages, str):
-        return messages
-    if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
-        raise ValueError("no input or messages list")
-    new = []
-    for message in reversed(messages):
-        if not is_new(message):
-            break
-        new.extend(strings(message))
-    return "\n".join(new)
+    if not isinstance(messages, (str, list)):
+        raise ValueError("no input or messages")
+    return "\n".join(strings(messages[-1:] if isinstance(messages, list) else messages))
 
 
 def main():
     try:
-        text = new_text(sys.stdin.buffer.read())
+        text = last_message(sys.stdin.buffer.read())
     except ValueError:
         print("not an OpenAI Responses or Chat Completions request")
         sys.exit(1)

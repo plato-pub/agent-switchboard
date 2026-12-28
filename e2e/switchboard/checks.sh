@@ -6,37 +6,27 @@
 # Starts one example's middleware, a gateway, and a sandbox from already built
 # parts, then runs the example's checks. An example is a folder under examples/
 # with middleware.py, policy.yaml, and checks.sh, which defines run_checks.
-# runner.sh calls this script, after setup.sh sets these:
+# runner.sh calls this script, after setup.sh sets what stack.sh needs. test.sh
+# sets the rest:
 #
-#   E2E_EXAMPLE        example to run (default httpbin)
-#   GATEWAY_BIN        openshell-gateway, with openshell-driver-$DRIVER beside it
-#   CLI_BIN            openshell
-#   DRIVER             docker or podman
-#   SUPERVISOR_IMAGE   supervisor image the driver can use
-#   SANDBOX_RUNTIME    Linux openshell-sandbox binary
-#   MIDDLEWARE_PYTHON  command that runs middleware.py, such as "uv run"
-#   HOST               non-loopback IPv4 address that sandboxes can reach
-#   DRIVER_CONFIG      optional extra lines for the driver's gateway.toml table
-#   KEEP               1 leaves the stack running after the checks
-#   E2E_LOGS           optional log directory; E2E_HOST_LOGS is its name to print.
-#                      After a pass it keeps only requests.jsonl, the request log.
-#   EXEC_PREFIX        optional command that reaches this shell, for the hint
-#                      KEEP prints, such as "podman exec <container>"
+#   E2E_EXAMPLE    example to run
+#   KEEP           1 leaves the stack running after the checks
+#   E2E_LOGS       log directory; E2E_HOST_LOGS is its name to print. After a
+#                  pass it keeps only requests.jsonl, the request log.
+#   EXEC_PREFIX    command that reaches this shell, for the hint KEEP prints,
+#                  such as "podman exec <container>"
 
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-: "${GATEWAY_BIN:?}" "${CLI_BIN:?}" "${DRIVER:?}" "${SUPERVISOR_IMAGE:?}" "${SANDBOX_RUNTIME:?}" \
-  "${MIDDLEWARE_PYTHON:?}" "${HOST:?}"
-KEEP="${KEEP:-0}"
-EXAMPLE="${E2E_EXAMPLE:-httpbin}"
+: "${E2E_EXAMPLE:?}" "${KEEP:?}" "${E2E_LOGS:?}" "${E2E_HOST_LOGS:?}" "${EXEC_PREFIX:?}"
+EXAMPLE="$E2E_EXAMPLE"
 EXAMPLE_DIR="$HERE/examples/$EXAMPLE"
-[[ -f "$EXAMPLE_DIR/checks.sh" ]] || { echo "no example named $EXAMPLE in $HERE/examples" >&2; exit 1; }
 # The official Debian image with curl; the policies name /usr/bin/curl.
 SANDBOX_IMAGE=docker.io/library/buildpack-deps:bookworm-curl
 SANDBOX_NAME="sb-$$-$RANDOM"
 TMP="$(mktemp -d)"
-LOGS="${E2E_LOGS:-$(mktemp -d "${TMPDIR:-/tmp}/switchboard-e2e.XXXXXX")}"
+LOGS="$E2E_LOGS"
 
 # shellcheck source=stack.sh
 source "$HERE/stack.sh"
@@ -50,7 +40,7 @@ cleanup() {
     # Keep only the request log.
     find "$LOGS" -type f ! -name requests.jsonl -delete
   else
-    echo "logs retained in ${E2E_HOST_LOGS:-$LOGS}" >&2
+    echo "logs retained in $E2E_HOST_LOGS" >&2
   fi
   exit "$status"
 }
@@ -96,13 +86,13 @@ run_checks
 
 echo "INFO middleware decisions:"
 grep -E '^(allow|respond|deny) ' "$LOGS/middleware.log" | sed 's/^/    /'
-echo "INFO request log: ${E2E_HOST_LOGS:-$LOGS}/requests.jsonl"
+echo "INFO request log: $E2E_HOST_LOGS/requests.jsonl"
 
 if [[ "$KEEP" -eq 1 ]]; then
   cat <<EOF
 
 Stack is running. Run commands in the sandbox with:
-  ${EXEC_PREFIX:+$EXEC_PREFIX }${CLI[*]} sandbox exec --name $SANDBOX_NAME --no-tty -- <command>
+  $EXEC_PREFIX ${CLI[*]} sandbox exec --name $SANDBOX_NAME --no-tty -- <command>
 $KEEP_HINT
 Ctrl-C stops it.
 EOF

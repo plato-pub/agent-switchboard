@@ -8,7 +8,7 @@
 #
 #   GATEWAY_BIN        openshell-gateway, with openshell-driver-$DRIVER beside it
 #   CLI_BIN            openshell
-#   DRIVER             docker or podman
+#   DRIVER             the compute driver: podman
 #   SUPERVISOR_IMAGE   supervisor image the driver can use
 #   SANDBOX_RUNTIME    Linux openshell-sandbox binary
 #   SANDBOX_IMAGE      default sandbox image
