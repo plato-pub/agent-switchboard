@@ -46,6 +46,7 @@ every HTTP request it makes is checked against rules in a text file.
 ```shell
 brew install podman
 git clone <this repository> && cd agent-switchboard
+export E2E_IMAGE=ghcr.io/chihpowen/switchboard-e2e:latest   # optional: skip the long build
 e2e/switchboard/agents/codex.sh ~/.codex ~/my-project
 e2e/switchboard/agents/claude.sh ~/.claude ~/my-project
 ```
@@ -54,13 +55,16 @@ The first argument is the agent's config folder and the second is the folder it
 works in; the agent reads and writes both. Arguments after `--` go to the agent,
 for example `codex.sh ~/.codex . -- exec "summarize README.md"`.
 
-- **The first run is long**, and we have not timed it on a clean machine. If
-  no engine is running, the scripts create a Podman machine with 4 GiB, or
-  start yours and raise it to 4 GiB if it has less. They then build OpenShell
-  from source into one image, and build the sandbox image. Later runs started
-  in under a minute in our runs. If someone has published the
-  image, `E2E_IMAGE=ghcr.io/<owner>/switchboard-e2e:latest` skips the OpenShell
-  build; the sandbox image is still built once.
+- **The first run builds from source.** If no engine is running, the scripts
+  create a Podman machine with 4 GiB, or start yours and raise it to 4 GiB if
+  it has less. They then build OpenShell into one image, which took 11 minutes
+  on an Apple silicon Mac with an empty build cache, and build the sandbox
+  image, which we have not timed. Later runs started in under a minute.
+- **A prebuilt image** is at `ghcr.io/chihpowen/switchboard-e2e:latest`, for
+  Apple silicon (arm64) only. We publish it as a convenience, with no promise
+  that it matches the latest commit. Setting `E2E_IMAGE` to it skips the
+  OpenShell build; the sandbox image is still built once. Without `E2E_IMAGE`
+  the scripts build from your checkout.
 - **Signing in:** Codex reads its sign-in from `auth.json` in the config
   folder, so run `codex login` on the Mac first. Claude Code on macOS keeps
   its sign-in in the Keychain, not in `~/.claude`, so sign in inside the
