@@ -118,14 +118,20 @@ The script prints the log's path when the agent exits.
 
 ## Test
 
-`test-codex.sh [CONFIG_DIR]` drives Codex in tmux through two turns: it
-searches Wikipedia with curl, fetches an article, and tries a POST. It prints
-each message it sends and Codex's reply. It then
-checks `requests.jsonl` for the passed search and fetch and the denied POST,
-and saves the screen to `transcript.txt` beside it. It needs tmux, uses your
-sign-in (default `~/.codex`), and adds a session to Codex's history. Codex's
-own web search runs on OpenAI's servers, out of the middleware's sight, so the
-test does not use it.
+`test-codex.sh [CONFIG_DIR]` drives Codex in tmux through two sessions, and
+prints each message it sends and Codex's reply:
+
+- Under the default rules, Codex searches Wikipedia with curl, fetches an
+  article, and tries a POST. The test checks `requests.jsonl` for the allowed
+  search and fetch and the denied POST.
+- With the check rule turned on, it sends a clean prompt and one with a
+  made-up email address. The test checks that the first reached the model and
+  `pii_check.py` rejected the second.
+
+It saves each session's screen to `transcript.txt` beside the request log. It
+needs tmux, uses your sign-in (default `~/.codex`), and adds two sessions to
+Codex's history. Codex's own web search runs on OpenAI's servers, out of the
+middleware's sight, so the test does not use it.
 
 ## Notes
 

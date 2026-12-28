@@ -78,7 +78,7 @@ to `~/.local/state/switchboard/<agent>-<time>/requests.jsonl`.
 
 ```shell
 e2e/switchboard/test.sh                  # middleware answers, denies, and passes httpbin.org calls
-e2e/switchboard/agents/test-codex.sh     # drives Codex in tmux through two turns, checks its requests
+e2e/switchboard/agents/test-codex.sh     # drives Codex in tmux; checks the rules and the PII check
 e2e/switchboard/publish.sh               # pushes the built image to ghcr.io for others
 ```
 
