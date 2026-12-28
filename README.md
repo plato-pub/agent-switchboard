@@ -45,7 +45,7 @@ every HTTP request it makes is checked against rules in a text file.
 
 ```shell
 brew install podman
-git clone <this repository> && cd openshell-switchboard
+git clone <this repository> && cd agent-switchboard
 e2e/switchboard/agents/codex.sh ~/.codex ~/my-project
 e2e/switchboard/agents/claude.sh ~/.claude ~/my-project
 ```
