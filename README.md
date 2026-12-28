@@ -6,8 +6,8 @@ A fork of [OpenShell](README.openshell.md) that puts an external gRPC service
 in charge of a sandbox's outgoing HTTP calls. OpenShell's supervisor
 middleware can already allow, deny, or rewrite a call. Switchboard adds the
 missing piece: the service can **answer the call itself**, and OpenShell then
-never connects to the original server. That makes it possible to fake or
-simulate any web service an agent talks to.
+does not connect to the original server. That makes it possible to fake or
+simulate an HTTP/1.x service an agent talks to.
 
 ## Why
 
@@ -19,25 +19,24 @@ permissions an agent enforces on itself don't deliver that:
 - They hinder work: the agent keeps stopping to ask for permission.
 
 Switchboard enforces access from outside the agent, in the sandbox. You write
-down the external access the work needs, and nothing else gets out. For
-example:
-
-- the agent's own model API, and nothing sent to it that looks like personal
-  data;
-- reading Wikipedia or documentation, but not posting to it;
-- downloading packages from PyPI, but not uploading any.
-
-The agent can then run in its most permissive mode, with every prompt skipped,
+down the HTTP requests the work needs, and the sandbox refuses the rest. The
+agent can then run in its most permissive mode, with every prompt skipped,
 because the sandbox enforces the limits, not the agent.
+
+The rules cover requests made from inside the sandbox. They don't cover what
+an allowed server does with a request, such as a web search the model's
+provider runs on its own servers.
 
 ## What changed in OpenShell
 
-
-- The middleware can return a complete response (`respond`) before the request
-  goes out, with any status and any header an app server would set, cookies
-  included.
-- OpenShell connects to the original server only when it forwards a request.
-- The service can take up to 300 seconds to answer.
+- The middleware can return a complete response (`respond`) in place of
+  forwarding the request: a status from 200 to 599, a body of up to 4 MiB, and
+  any header except framing and connection headers, proxy authentication
+  headers, and OpenShell's own. `Set-Cookie` is allowed.
+- For a host with middleware attached, OpenShell connects to the original
+  server only when it forwards a request. Other hosts connect as before.
+- A middleware service's timeout can be set as high as 300 seconds; the limit
+  was 30. The default is still 500 ms.
 
 ## Run Codex or Claude Code on macOS
 
@@ -55,19 +54,23 @@ The first argument is the agent's config folder and the second is the folder it
 works in; the agent reads and writes both. Arguments after `--` go to the agent,
 for example `codex.sh ~/.codex . -- exec "summarize README.md"`.
 
-- **The first run takes 30 minutes or more.** It creates or starts the Podman
-  machine, raises it to 4 GiB of memory, and builds everything from source.
-  Later runs start in seconds. If someone has published the image, set
-  `E2E_IMAGE=ghcr.io/<owner>/switchboard-e2e:latest` to skip the build.
-- **Signing in:** Codex uses `~/.codex/auth.json`, so run `codex login` on the
-  Mac first. Claude Code keeps its macOS sign-in in the Keychain, so run
-  `/login` once inside the sandbox.
-- **Folders on an external disk:** Podman's VM sees only `/Users`, `/private`
-  and `/var/folders`. The scripts name any folder it can't see and print the
-  command that recreates the machine with `/Volumes` shared.
+- **The first run is long**, and we have not timed it on a clean machine. If
+  no engine is running, the scripts create a Podman machine with 4 GiB, or
+  start yours and raise it to 4 GiB if it has less. They then build OpenShell
+  from source into one image, and build the sandbox image. Later runs started
+  in under a minute in our runs. If someone has published the
+  image, `E2E_IMAGE=ghcr.io/<owner>/switchboard-e2e:latest` skips the OpenShell
+  build; the sandbox image is still built once.
+- **Signing in:** Codex reads its sign-in from `auth.json` in the config
+  folder, so run `codex login` on the Mac first. Claude Code on macOS keeps
+  its sign-in in the Keychain, not in `~/.claude`, so sign in inside the
+  sandbox with `/login`.
+- **Folders on an external disk:** by default Podman's VM sees only `/Users`,
+  `/private` and `/var/folders`. The scripts name any folder it can't see and
+  print the commands that recreate the machine with `/Volumes` shared.
 
-The scripts also support Docker Desktop, and Linux with Docker or Podman;
-those paths are less tested.
+What we tested: Codex, on macOS with Podman. The Claude Code script, Docker,
+and Linux hosts have had little or no testing.
 
 ## Access rules
 
@@ -77,6 +80,11 @@ the first rule that matches wins:
 ```text
 allow|disallow METHOD PATTERN
 check METHOD PATTERN SCRIPT
+```
+
+For example:
+
+```text
 check POST chatgpt.com/backend-api/codex/responses pii_check.py
 disallow POST *.google.com/upload*
 allow GET *.google.com
@@ -86,19 +94,21 @@ allow * api.openai.com
 - `METHOD` is an HTTP method or `*`. `PATTERN` matches `host/path?query`,
   where `*` matches anything; without a `/` it matches the host alone. A `~`
   prefix makes it a regular expression.
-- A request no rule matches, or a `disallow` rule matches, gets `403` with a
-  reason code.
+- A request that a `disallow` rule matches, or that no rule matches, gets
+  `403` with a reason code. A host that no rule names is refused earlier: the
+  connection fails before any request is sent.
 - A `check` rule pipes the request body to a script, and lets the request
   through only if the script exits 0. The example
   [pii_check.py](e2e/switchboard/agents/pii_check.py) reads what Codex sends
   its model and rejects a last message, a prompt or a tool result, that looks
   like personal data. Its rule is in `access.txt`, commented out.
-- Edits take effect within seconds, without restarting the agent. Pass
-  `--access FILE` to use another file. The default allows each agent's model
-  API, GET from Wikipedia, and GET from PyPI.
+- The rules are reread every 2 seconds, without restarting the agent. Pass
+  `--access FILE` to use another file. The default allows any method to each
+  agent's model API and sign-in hosts, and GET from Wikipedia and PyPI.
 
-Each run logs every request, with the decision and the process that made it,
-to `~/.local/state/switchboard/<agent>-<time>/requests.jsonl`.
+Each run logs every request that reaches the rules, with the decision and the
+process that made it, to
+`~/.local/state/switchboard/<agent>-<time>/requests.jsonl`.
 
 ## Tests
 
@@ -107,7 +117,7 @@ e2e/switchboard/test.sh                # curl in a sandbox: httpbin.org calls al
 e2e/switchboard/agents/test-codex.sh   # a five-turn Codex conversation in tmux, with the PII check on
 ```
 
-`test-codex.sh` needs tmux and a Codex sign-in. Codex reads Wikipedia
+`test-codex.sh` needs tmux, python3 and a Codex sign-in. Codex reads Wikipedia
 (allowed), posts to httpbin.org (denied), writes a local file, and is then
 sent a prompt with an email address, which never reaches the model.
 Its output, shortened:
@@ -145,8 +155,9 @@ PASS the prompt with an email address was rejected
 
 `e2e/switchboard/publish.sh` pushes the built image to ghcr.io for others.
 
-The Rust changes have unit tests in `openshell-supervisor-network` and
-`openshell-supervisor-middleware`: run `cargo test -p` with either.
+The Rust changes have unit tests in `openshell-supervisor-network`,
+`openshell-supervisor-middleware` and `openshell-core`: run `cargo test -p`
+with each.
 
 ## More
 

@@ -144,7 +144,8 @@ sight, so the test does not use it.
 - **Web search:**
   - Claude Code runs with `--disallowedTools WebSearch`, because that tool
     searches from Anthropic's servers, where the rules can't see it.
-  - Codex's `--search` has the same problem, and it is off unless you pass it.
+  - Codex's own web search has the same problem. The scripts do not turn it
+    off.
 - **Codex's WebSocket:** Codex first tries a WebSocket to its model API. The
   REST rules refuse it, so Codex spends a few seconds retrying, then falls back
   to HTTPS.
