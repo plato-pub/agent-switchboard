@@ -57,34 +57,34 @@ The sandbox gets `403` with `"error": "middleware_denied"` and a reason code:
 ### Check rules
 
 A `check` rule lets a script decide from the request body. For example, to
-reject anything sent to either agent's model that looks like personal data
-(tested with Codex; the Claude Code line is untested):
+reject what Codex sends its model when it looks like personal data:
 
 ```text
 check POST chatgpt.com/backend-api/codex/responses pii_check.py
-check POST api.anthropic.com/v1/messages* pii_check.py
 ```
 
-- The script gets the body on stdin, and `SWITCHBOARD_METHOD`,
-  `SWITCHBOARD_HOST` and `SWITCHBOARD_URL` in its environment. Exit 0 lets the
-  request through; any other exit rejects it with `rejected_by_line_N`, and the
-  first line the script prints goes to the request log as the reason. Don't
-  print the data itself.
-- The script runs in the switchboard container, not on your Mac. It is looked
-  up beside the access file first, then in this folder, then on the
-  container's `PATH`. A `.py`
-  script runs with the container's Python 3, which has the standard library
-  but not your packages.
+- The script gets the body on stdin. Exit 0 lets the request through; any
+  other exit rejects it with `rejected_by_line_N`, and the first line the
+  script prints goes to the request log as the reason. Don't print the data
+  itself.
+- The script runs in the switchboard container, not on your machine. It is
+  looked up beside the access file first, then in this folder, then on the
+  container's `PATH`. A `.py` script runs with the container's Python 3, which
+  has the standard library but not your packages.
 - A script that crashes, or takes longer than 20 seconds, rejects the request.
   So does a body OpenShell can't hand over (`body_not_inspectable`): a
   compressed one, or one over 4 MiB. `codex.sh` turns off Codex's request
   compression for this reason.
-- A model request carries the whole conversation. Once personal data is in
-  it, from a prompt or from a file the agent read, every later request is
-  rejected; start a new session.
-- [pii_check.py](pii_check.py) is an example: it looks for email addresses, US
-  social security numbers, payment card numbers and US phone numbers, with
-  regular expressions. It's a sketch, not a complete PII detector.
+- [pii_check.py](pii_check.py) is an example for Codex and OpenAI's APIs
+  (Responses and Chat Completions); it rejects any other body, Claude Code's
+  included. It looks for email addresses, US social security numbers, payment
+  card numbers and US phone numbers, with regular expressions. It's a sketch,
+  not a complete PII detector.
+- A model request carries the whole conversation, so `pii_check.py` checks
+  only the messages the model has not answered yet: the last one, and any
+  prompts or tool results straight before it. A rejected message stays in the
+  conversation unanswered, so the requests after it are rejected too; start a
+  new session.
 
 `gate.py` rereads the file every 2 seconds. When the new version has a
 mistake, it keeps the previous rules and says why in `middleware.log`. The

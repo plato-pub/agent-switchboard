@@ -12,17 +12,15 @@
 # pipes the request body to SCRIPT and allows the request only if SCRIPT exits
 # 0. Edits take effect within a few seconds, without restarting the agent.
 
-# Claude Code: the model API, and signing in with a Claude account. Uncomment
-# the check rule to reject what looks like personal data (pii_check.py) before
-# it reaches the model; it must come before the allow rule.
-# check POST api.anthropic.com/v1/messages* pii_check.py
+# Claude Code: the model API, and signing in with a Claude account.
 allow * api.anthropic.com
 allow * claude.ai
 allow * platform.claude.com
 allow * console.anthropic.com
 
-# Codex: the model API, and signing in with a ChatGPT account. The check rule
-# works the same way.
+# Codex: the model API, and signing in with a ChatGPT account. Uncomment the
+# check rule to reject a prompt or tool result that looks like personal data
+# (pii_check.py) before it reaches the model; it must come before the allows.
 # check POST chatgpt.com/backend-api/codex/responses pii_check.py
 allow * api.openai.com
 allow * auth.openai.com
