@@ -61,15 +61,19 @@ allow GET *.google.com
 allow * api.openai.com
 ```
 
-`METHOD` is an HTTP method or `*`. `PATTERN` matches `host/path?query`, where
-`*` matches anything; without a `/` it matches the host alone. A `~` prefix
-makes it a regular expression. A `check` rule pipes the request body to a
-script, and lets the request through only if the script exits 0; the example
-[pii_check.py](e2e/switchboard/agents/pii_check.py) rejects a Codex prompt or
-tool result that looks like personal data. A request no rule matches gets
-`403`. Edits take effect within seconds, without restarting the agent; pass
-`--access FILE` to use another file. The default allows each agent's model
-API, GET from Wikipedia, and GET from PyPI.
+- `METHOD` is an HTTP method or `*`. `PATTERN` matches `host/path?query`,
+  where `*` matches anything; without a `/` it matches the host alone. A `~`
+  prefix makes it a regular expression.
+- A request no rule matches, or a `disallow` rule matches, gets `403` with a
+  reason code.
+- A `check` rule pipes the request body to a script, and lets the request
+  through only if the script exits 0. The example
+  [pii_check.py](e2e/switchboard/agents/pii_check.py) reads what Codex sends
+  its model and rejects a last message, a prompt or a tool result, that looks
+  like personal data. Its rule is in `access.txt`, commented out.
+- Edits take effect within seconds, without restarting the agent. Pass
+  `--access FILE` to use another file. The default allows each agent's model
+  API, GET from Wikipedia, and GET from PyPI.
 
 Each run logs every request, with the decision and the process that made it,
 to `~/.local/state/switchboard/<agent>-<time>/requests.jsonl`.
@@ -77,10 +81,14 @@ to `~/.local/state/switchboard/<agent>-<time>/requests.jsonl`.
 ## Tests
 
 ```shell
-e2e/switchboard/test.sh                  # middleware answers, denies, and passes httpbin.org calls
-e2e/switchboard/agents/test-codex.sh     # drives Codex in tmux; checks the rules and the PII check
-e2e/switchboard/publish.sh               # pushes the built image to ghcr.io for others
+e2e/switchboard/test.sh                # curl in a sandbox: httpbin.org calls allowed, answered, denied
+e2e/switchboard/agents/test-codex.sh   # a five-turn Codex conversation in tmux, with the PII check on
 ```
+
+`test-codex.sh` needs tmux and a Codex sign-in. Codex reads Wikipedia
+(allowed), posts to httpbin.org (denied), writes a local file, and is then
+sent a prompt with an email address, which never reaches the model.
+`e2e/switchboard/publish.sh` pushes the built image to ghcr.io for others.
 
 The Rust changes have unit tests in `openshell-supervisor-network` and
 `openshell-supervisor-middleware`: run `cargo test -p` with either.
