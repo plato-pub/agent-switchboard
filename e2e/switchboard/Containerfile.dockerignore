@@ -5,4 +5,5 @@
 .cache
 .venv
 **/node_modules
+**/__pycache__
 deploy/docker/.build
