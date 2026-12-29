@@ -11,13 +11,17 @@ Each line of the file is a rule:
     allow|disallow METHOD PATTERN
     check METHOD PATTERN SCRIPT [ARG...]
 
-METHOD is an HTTP method, or * for any. PATTERN is matched against the
-request's URL without the scheme, host/path?query. In a pattern, * matches any
-characters, and a pattern without a / matches the host alone, any path. A
-pattern that starts with ~ is a Python regular expression instead, matched
-against the whole host/path?query. Blank lines and lines starting with # are
-ignored. The first rule that matches decides; a request no rule matches is
-denied.
+METHOD is an HTTP method, or * for any. PATTERN is host, host/path or
+host/path?query, and * in it matches any characters. Each part is matched on
+its own, so a * in the host never reaches into the path. A pattern without a
+path matches any path, and one without a query matches any query. A pattern
+that starts with ~ is a Python regular expression instead, matched against the
+whole host/path?query. Blank lines and lines starting with # are ignored. The
+first rule that matches decides; a request no rule matches is denied.
+
+Before matching, the host is put in lowercase and the path is tidied the way
+most servers read it (see normal_path), so that /a//b, /a/./b and /a/b/ do not
+slip past a rule for /a/b.
 
 A check rule runs SCRIPT with the request body on stdin. Exit 0 lets the
 request through; any other exit rejects it, with the first line the script
@@ -53,6 +57,28 @@ REFRESH = 2
 METHOD = re.compile(r"^(\*|[A-Z]+)$")
 # A host as OpenShell matches it: letters, digits, hyphens and * in dot-separated labels.
 HOST = re.compile(r"^[a-z0-9*-]+(\.[a-z0-9*-]+)*$")
+ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+# Characters that mean the same written out or percent-encoded (RFC 3986).
+UNRESERVED = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+
+
+def normal_path(path):
+    """A path with needless percent-encoding, empty and dot segments removed."""
+    def decode(match):
+        char = chr(int(match[1], 16))
+        return char if char in UNRESERVED else match[0].upper()
+
+    parts = []
+    for part in ESCAPE.sub(decode, path).split("/"):
+        if part == "..":
+            del parts[-1:]
+        elif part not in ("", "."):
+            parts.append(part)
+    return "/" + "/".join(parts) + ("/" if parts and path.endswith("/") else "")
+
+
+def glob(text, flags=0):
+    return re.compile(".*".join(re.escape(part) for part in text.split("*")), flags)
 
 
 @dataclass
@@ -61,23 +87,40 @@ class Rule:
     action: str
     method: str
     text: str
-    regex: re.Pattern
-    host_only: bool
     script: list
+    # A ~ pattern has only whole; any other has host, and path unless it
+    # matches every path. with_query says whether path includes the query.
+    whole: re.Pattern | None = None
+    host: re.Pattern | None = None
+    path: re.Pattern | None = None
+    with_query: bool = False
 
-    def matches(self, method, host, url):
-        if self.method != "*" and self.method != method:
+    def matches(self, method, host, path, query):
+        """Whether the rule covers a request; host in lowercase, path from normal_path."""
+        if self.method not in ("*", method.upper()):
             return False
-        return bool(self.regex.fullmatch(host if self.host_only else url))
+        if self.whole:
+            return bool(self.whole.fullmatch(host + path + (f"?{query}" if query else "")))
+        if not self.host.fullmatch(host):
+            return False
+        if not self.path:
+            return True
+        # /a/b/ is also tried as /a/b, so a rule for one covers the other.
+        tail = f"?{query}" if self.with_query else ""
+        return any(self.path.fullmatch(p + tail) for p in {path, path.rstrip("/") or "/"})
 
 
 def compile_pattern(pattern):
-    """Return (regex, host_only) for one rule pattern."""
+    """The matching fields of a Rule for one pattern."""
     if pattern.startswith("~"):
-        return re.compile(pattern[1:]), False
-    host_only = "/" not in pattern
-    body = ".*".join(re.escape(part) for part in pattern.split("*"))
-    return re.compile(body, re.IGNORECASE if host_only else 0), host_only
+        return {"whole": re.compile(pattern[1:])}
+    host, slash, rest = pattern.partition("/")
+    fields = {"host": glob(host, re.IGNORECASE)}
+    if slash:
+        path, mark, query = rest.partition("?")
+        fields["path"] = glob(normal_path("/" + path) + mark + query)
+        fields["with_query"] = bool(mark)
+    return fields
 
 
 def parse(text):
@@ -95,13 +138,13 @@ def parse(text):
                              f"or 'check METHOD PATTERN SCRIPT': {raw}")
         method, pattern = fields[1], fields[2]
         try:
-            regex, host_only = compile_pattern(pattern)
+            matching = compile_pattern(pattern)
             script = shlex.split(fields[3]) if action == "check" else []
         except re.error as error:
             raise ValueError(f"line {number}: bad regular expression: {error}") from None
         except ValueError as error:
             raise ValueError(f"line {number}: bad script command: {error}") from None
-        rules.append(Rule(number, action, method.upper(), pattern, regex, host_only, script))
+        rules.append(Rule(number, action, method.upper(), pattern, script, **matching))
     return rules
 
 
@@ -169,7 +212,10 @@ class Rules:
         self.path = path
         self.rules = []
         self.stamp = None
+        self.error = None
         self.reload()
+        if self.stamp is None:
+            sys.exit("gate: cannot start without rules")
         threading.Thread(target=self._watch, daemon=True).start()
 
     def _watch(self):
@@ -185,14 +231,18 @@ class Rules:
                 return
             rules = parse(pathlib.Path(self.path).read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
-            print(f"gate: keeping the previous rules: {error}", flush=True)
+            # Said once for each problem, not on every reread.
+            if str(error) != self.error:
+                print(f"gate: keeping the previous rules: {error}", flush=True)
+            self.error = str(error)
             return
-        self.rules, self.stamp = rules, stamp
+        self.rules, self.stamp, self.error = rules, stamp, None
         print(f"gate: loaded {len(rules)} rules from {self.path}", flush=True)
 
-    def match(self, method, host, url):
+    def match(self, method, host, path, query):
         """The first rule that matches the request, or None."""
-        return next((rule for rule in self.rules if rule.matches(method, host, url)), None)
+        host, path = host.lower(), normal_path(path)
+        return next((r for r in self.rules if r.matches(method, host, path, query)), None)
 
 
 def run_check(rule, folder, body):
@@ -234,13 +284,13 @@ def main():
         return
 
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-    from middleware_kit import allow, deny, inspect, serve, url
+    from middleware_kit import allow, deny, inspect, serve
 
     rules = Rules(args.access)
     folder = pathlib.Path(args.access).resolve().parent
 
     def decide(target, context):
-        rule = rules.match(target.method, target.host.lower(), url(target))
+        rule = rules.match(target.method, target.host, target.path, target.query)
         if rule is None:
             return deny("no_matching_rule")
         if rule.action == "allow":

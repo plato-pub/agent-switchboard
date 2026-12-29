@@ -12,13 +12,16 @@ for OpenShell.
 """
 
 import argparse
+import atexit
 import datetime
 import importlib.resources
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import threading
+import urllib.parse
 from concurrent import futures
 
 import grpc
@@ -37,6 +40,7 @@ CAPABILITIES = [
 def _load_protos():
     """Generate the gRPC modules from OpenShell's proto files."""
     out = tempfile.mkdtemp(prefix="switchboard-middleware-")
+    atexit.register(shutil.rmtree, out, ignore_errors=True)
     well_known = importlib.resources.files("grpc_tools") / "_proto"
     status = protoc.main([
         "protoc",
@@ -92,11 +96,6 @@ def inspect(check):
     deny(...) or respond(...). A request without a body is checked as empty.
     A body OpenShell cannot hand over, such as a compressed one, is denied."""
     return "inspect", check, None
-
-
-def url(target):
-    """A request's URL without the scheme, host/path?query, the host in lowercase."""
-    return target.host.lower() + target.path + (f"?{target.query}" if target.query else "")
 
 
 class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
@@ -172,7 +171,7 @@ class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
         return deny("body_not_inspectable", why or "the body is not offered")
 
     def _record(self, target, context, decision, reason):
-        print(f"{decision} {target.method} {url(target)}", flush=True)
+        print(f"{decision} {target.method} {target.host.lower()}{target.path}", flush=True)
         if not self.log_path:
             return
         entry = {
@@ -184,7 +183,8 @@ class _Service(rpc.SupervisorMiddlewareServicer, rpc.HttpHooksServicer):
             "method": target.method,
             "host": target.host,
             "path": target.path,
-            "query": target.query,
+            # Names only: a value can be a sign-in code or a token.
+            "query": [name for name, _ in urllib.parse.parse_qsl(target.query, keep_blank_values=True)],
             "decision": decision,
             "reason": reason,
         }

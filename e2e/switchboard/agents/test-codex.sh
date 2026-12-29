@@ -23,7 +23,6 @@ SESSION="switchboard-codex-$$"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/switchboard"
 TURN_TIMEOUT="${TEST_TURN_TIMEOUT:-300}"
 WORK="$(mktemp -d)"
-STARTED="$(date +%s)"
 
 command -v tmux >/dev/null || { echo "FAIL this test needs tmux" >&2; exit 2; }
 [[ -d "$CONFIG_DIR" ]] || { echo "FAIL no Codex config folder: $CONFIG_DIR" >&2; exit 2; }
@@ -122,10 +121,10 @@ sleep 1
 tmux send-keys -t "$SESSION" C-c
 wait_for SWITCHBOARD_EXIT 120
 
-# The run's log folder: the newest codex-* folder made since this test began.
+# The run's log folder: the newest codex-* folder made after the rules file.
 LOGS=""
-for dir in $(ls -td "$STATE"/codex-* 2>/dev/null); do
-  (($(stat -f %m "$dir" 2>/dev/null || stat -c %Y "$dir") >= STARTED)) && { LOGS="$dir"; break; }
+for dir in "$STATE"/codex-*; do
+  [[ -d "$dir" && "$dir" -nt "$WORK/access.txt" ]] && LOGS="$dir"
 done
 [[ -n "$LOGS" && -f "$LOGS/requests.jsonl" ]] || fail "no request log under $STATE"
 printf '%s\n' "$TRANSCRIPT" >"$LOGS/transcript.txt"
@@ -141,9 +140,9 @@ model = [r for r in rows if r["path"].endswith("/codex/responses")]
 allowed = lambda r: r["decision"] == "allow"
 checks = {
     "the Wikipedia search was allowed": any(
-        allowed(r) and r["method"] == "GET" and "list=search" in r["query"] for r in wiki),
+        allowed(r) and r["method"] == "GET" and "srsearch" in r["query"] for r in wiki),
     "the Wikipedia article fetch was allowed": any(
-        allowed(r) and r["method"] == "GET" and "prop=extracts" in r["query"] for r in wiki),
+        allowed(r) and r["method"] == "GET" and "prop" in r["query"] for r in wiki),
     "the POST to httpbin.org was denied": any(
         not allowed(r) and r["method"] == "POST" and r["host"] == "httpbin.org" for r in rows),
     "the prompts without personal data reached the model": any(
