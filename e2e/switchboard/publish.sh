@@ -79,6 +79,7 @@ PASS pushed $TARGET:$TAG and :$COMMIT ($arch only)
 
 The package starts private. To share it, open
   https://github.com/users/$OWNER/packages/container/package/$NAME/settings
-and set its visibility to public. Others then run, from a checkout:
+(for an organization, orgs/$OWNER in place of users/$OWNER) and set its
+visibility to public. Others then run, from a checkout:
   E2E_IMAGE=$TARGET:$TAG e2e/switchboard/agents/codex.sh ~/.codex "\$PWD"
 EOF
