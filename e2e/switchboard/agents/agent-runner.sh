@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Runs inside the switchboard image for run-agent.sh. Starts gate.py and a
-# gateway, creates a sandbox from e2e/ml-sandbox with the work and config
-# folders mounted, and runs the agent in it with its permission prompts
-# skipped. While the agent runs, it pushes a new sandbox policy whenever the
+# gateway, creates a sandbox from e2e/ml-sandbox with the work folder and the
+# run's copy of the agent's config mounted, and runs the agent in it with its
+# permission prompts skipped. While the agent runs, it pushes a new sandbox policy whenever the
 # access file names other hosts.
 
 set -euo pipefail

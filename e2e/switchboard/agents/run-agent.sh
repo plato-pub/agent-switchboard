@@ -20,7 +20,8 @@ usage() {
 usage: $AGENT.sh [--access FILE] CONFIG_DIR WORK_DIR [-- AGENT_ARGS...]
 
   CONFIG_DIR     The agent's config folder, such as ~/.claude or ~/.codex. The
-                 agent reads and writes it, including its sign-in.
+                 agent gets a copy of its sign-in and settings files from it,
+                 and only a renewed sign-in is copied back.
   WORK_DIR       The folder the agent works in, such as \$PWD.
   --access FILE  Rules for the agent's HTTP requests (default:
                  $HERE/agents/access.txt). Edits take effect within seconds.
@@ -28,11 +29,14 @@ usage: $AGENT.sh [--access FILE] CONFIG_DIR WORK_DIR [-- AGENT_ARGS...]
                  exec "a task" for Codex.
 
 Environment:
-  E2E_ENGINE     docker or podman (default: whichever is running).
+  E2E_ENGINE     docker or podman (default: whichever is running, Docker
+                 first).
+  E2E_IMAGE      A prebuilt image to pull and run, in place of building one.
   E2E_REBUILD    1 rebuilds the image from this checkout before running.
 
 The request log goes to \${XDG_STATE_HOME:-~/.local/state}/switchboard/. The
-first run builds the image, which takes 30 minutes or more.
+first run builds the image unless E2E_IMAGE is set; see the README for how
+long that took us.
 EOF
 }
 
@@ -63,11 +67,40 @@ ACCESS_DIR="$(absolute "$(dirname "$ACCESS")")"
 source "$HERE/engine.sh"
 if [[ "${E2E_REBUILD:-0}" == 1 ]]; then prepare_image always; else prepare_image missing; fi
 
-LOGS="${XDG_STATE_HOME:-$HOME/.local/state}/switchboard/$AGENT-$(date +%Y%m%d-%H%M%S)"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/switchboard"
+LOGS="$STATE/$AGENT-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$LOGS"
 LOGS="$(absolute "$LOGS")"
 SCRIPTS="$(absolute "$HERE")"
-require_shared "$SCRIPTS" "$CONFIG_DIR" "$WORK_DIR" "$ACCESS_DIR" "$LOGS"
+
+# The agent gets copies of its sign-in and settings files, not the config
+# folder: with its permission prompts skipped, an agent that could write the
+# real folder could leave settings there that run outside the sandbox the next
+# time the agent starts. Only the sign-in file is copied back, because agents
+# renew it and the old one may stop working.
+case "$AGENT" in
+  claude) SIGN_IN=.credentials.json; SETTINGS=(settings.json .claude.json) ;;
+  codex) SIGN_IN=auth.json; SETTINGS=(config.toml) ;;
+  *) echo "unknown agent: $AGENT" >&2; exit 2 ;;
+esac
+SESSION="$(mktemp -d "$STATE/session-XXXXXX")"
+SESSION="$(absolute "$SESSION")"
+finish() {
+  local status=$?
+  trap - EXIT
+  if [[ -s "$SESSION/$SIGN_IN" ]] && ! cmp -s "$SESSION/$SIGN_IN" "$CONFIG_DIR/$SIGN_IN"; then
+    cp -p "$SESSION/$SIGN_IN" "$CONFIG_DIR/$SIGN_IN.new" &&
+      mv "$CONFIG_DIR/$SIGN_IN.new" "$CONFIG_DIR/$SIGN_IN"
+  fi
+  rm -rf "$SESSION"
+  exit "$status"
+}
+trap finish EXIT
+for file in "$SIGN_IN" "${SETTINGS[@]}"; do
+  [[ ! -f "$CONFIG_DIR/$file" ]] || cp -p "$CONFIG_DIR/$file" "$SESSION/$file"
+done
+
+require_shared "$SCRIPTS" "$SESSION" "$WORK_DIR" "$ACCESS_DIR" "$LOGS"
 tty=(-i)
 [[ -t 0 && -t 1 ]] && tty=(-it)
 # The scripts in this checkout replace the image's copies, so edits to them
@@ -76,7 +109,7 @@ tty=(-i)
 "$ENGINE" run --rm ${tty[@]+"${tty[@]}"} --privileged \
   -v "$VOLUME:/var/lib/containers" \
   -v "$SCRIPTS:/opt/switchboard/e2e/switchboard:ro" \
-  -v "$CONFIG_DIR:/agent/config" \
+  -v "$SESSION:/agent/config" \
   -v "$WORK_DIR:/agent/work" \
   -v "$ACCESS_DIR:/agent/access:ro" \
   -v "$LOGS:/logs" \
