@@ -1,6 +1,7 @@
 ---
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+# Modified by openshell-switchboard contributors, 2026: supplied HTTP responses.
 title: "Supervisor Middleware"
 slug: "extensibility/supervisor-middleware"
 description: "Inspect, block, or change sandbox requests and responses with supervisor middleware."
@@ -34,7 +35,7 @@ sequenceDiagram
   Sandbox->>Supervisor: Request
   Supervisor->>Supervisor: Check network policy
   Supervisor->>Middleware: Check request
-  Middleware-->>Supervisor: Allow, deny, or change
+  Middleware-->>Supervisor: Allow, deny, change, or answer
   Supervisor->>Supervisor: Inject provider credentials
   Supervisor->>Service: Request
   Service-->>Supervisor: Response
@@ -45,7 +46,7 @@ sequenceDiagram
 
 OpenShell checks network policy first, so middleware only sees traffic that policy allows. It then selects middleware by destination host and runs it in the order you configure. OpenShell injects provider credentials after request middleware runs, so middleware never sees them.
 
-Each middleware decides whether to allow, deny, or change the traffic. A denial blocks the request even when network policy allows it. If middleware fails or its service is unavailable, OpenShell blocks the affected traffic by default.
+Each middleware decides whether to allow, deny, or change the traffic. A denial blocks the request even when network policy allows it. HTTP request middleware can also [answer the request itself](/extensibility/supervisor-middleware/operations#http); OpenShell then returns that answer to the sandbox and does not forward the request. If middleware fails or its service is unavailable, OpenShell blocks the affected traffic by default.
 
 Middleware can handle three operations: HTTP requests, HTTP responses, and the text messages an agent sends over a WebSocket connection. Each middleware declares which operations it supports. [Supported Operations](/extensibility/supervisor-middleware/operations) describes each one. HTTP middleware uses the HTTP hooks or the legacy HTTP hooks. The [HTTP hooks](/extensibility/supervisor-middleware/operations#http) stream request and response bodies of any size and always fail closed. The legacy HTTP hooks are deprecated for removal in 0.2.0.
 
