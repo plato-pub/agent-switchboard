@@ -23,15 +23,16 @@ usage: $0 [--example NAME] [--keep]
   --keep   Leave the stack running after the checks; Ctrl-C stops it.
 
 Environment:
-  E2E_ENGINE      docker or podman (default: whichever is running).
+  E2E_ENGINE      docker or podman (default: whichever is running, Docker
+                  first).
   E2E_IMAGE       Image to run instead of building one (default: build
                   $IMAGE from this checkout).
   E2E_BUILD_JOBS  Parallel compile jobs in the image build (default: from the
                   engine's memory).
 
-The first run builds everything from source, which takes 30 minutes or more
-with 4 GiB of memory for the container engine. Later runs reuse the build
-cache. The container runs privileged, because Podman inside it runs the
+The first run builds everything from source, with 4 GiB of memory or more for
+the container engine; the README says how long that took us. Later runs reuse
+the image. The container runs privileged, because Podman inside it runs the
 sandboxes.
 EOF
 }

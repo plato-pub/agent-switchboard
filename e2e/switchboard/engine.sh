@@ -77,12 +77,18 @@ raise_machine_memory() {
 }
 
 # prepare_image always|missing: pick the engine, then build $IMAGE from this
-# checkout always, or only when the engine does not have it. E2E_IMAGE skips
-# the build. Sets ENGINE.
+# checkout always, or only when the engine does not have it. With E2E_IMAGE
+# set, the engine pulls that image instead and nothing is built. Sets ENGINE.
 prepare_image() {
   ENGINE="$(pick_engine)"
   echo "INFO using $ENGINE"
-  [[ -z "${E2E_IMAGE:-}" ]] || return 0
+  if [[ -n "${E2E_IMAGE:-}" ]]; then
+    [[ "$1" == missing ]] ||
+      { echo "FAIL E2E_IMAGE is set, so nothing is built; unset it to build from this checkout" >&2; exit 1; }
+    "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 || "$ENGINE" pull "$IMAGE" ||
+      { echo "FAIL cannot pull $IMAGE; unset E2E_IMAGE to build from this checkout" >&2; exit 1; }
+    return 0
+  fi
   if [[ "$1" == missing ]] && "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; then
     return 0
   fi
@@ -105,12 +111,18 @@ prepare_image() {
   fi
   jobs="${E2E_BUILD_JOBS:-$(( memory < 8 ? 1 : memory / 4 ))}"
 
+  # The image records the commit it was built from, for publish.sh.
+  local revision
+  revision="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+  git -C "$ROOT" diff --quiet HEAD 2>/dev/null || revision+="-dirty"
+
   echo "INFO building $IMAGE from this checkout with $jobs compile job(s) (the first build takes a while)"
   local -a ignore=(--ignorefile "$HERE/Containerfile.dockerignore")
   # Docker reads Containerfile.dockerignore next to the Containerfile itself.
   [[ "$ENGINE" == docker ]] && ignore=()
   DOCKER_BUILDKIT=1 "$ENGINE" build ${ignore[@]+"${ignore[@]}"} \
     --build-arg BUILD_JOBS="$jobs" \
+    --label "org.opencontainers.image.revision=$revision" \
     -f "$HERE/Containerfile" -t "$IMAGE" "$ROOT"
 }
 

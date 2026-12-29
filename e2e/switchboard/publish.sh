@@ -19,7 +19,7 @@ usage() {
 usage: $0 [--owner NAME] [--tag TAG] [--build]
 
 Pushes $IMAGE to ghcr.io/OWNER/$NAME:TAG and to a tag named
-after the current commit.
+after the commit the image was built from.
 
   --owner NAME  GitHub user or organization (default: the gh CLI's login).
   --tag TAG     Tag to push besides the commit's (default: latest).
@@ -62,9 +62,14 @@ fi
 # Registry names are lowercase.
 OWNER="$(tr '[:upper:]' '[:lower:]' <<<"$OWNER")"
 TARGET="ghcr.io/$OWNER/$NAME"
-COMMIT="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
+COMMIT="$("$ENGINE" image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")"
+[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
+  { echo "FAIL $IMAGE was not built from a clean commit (${COMMIT:-no commit recorded}); commit your changes and use --build" >&2; exit 1; }
+COMMIT="${COMMIT:0:12}"
 
 echo "INFO signing in to ghcr.io as $OWNER"
+# Do not leave the token in the engine's saved sign-ins.
+trap '"$ENGINE" logout ghcr.io >/dev/null 2>&1 || true' EXIT
 "$ENGINE" login ghcr.io --username "$OWNER" --password-stdin <<<"$token" >/dev/null
 
 for tag in "$TAG" "$COMMIT"; do

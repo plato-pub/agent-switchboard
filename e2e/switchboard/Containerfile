@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 # SPDX-License-Identifier: Apache-2.0
 
-# Everything the switchboard end-to-end examples need, built from this checkout:
-# the gateway, CLI, supervisor, and sandbox binaries, the Podman compute driver,
-# the example middleware services, and Podman to run sandboxes inside this
-# container. test.sh builds and runs it; the build context is the repository
-# root.
+# Everything the switchboard end-to-end examples need: the gateway, CLI,
+# supervisor, and sandbox binaries built from this checkout, the Podman compute
+# driver built from ai-openshell/desktop, the example middleware services, and
+# Podman to run sandboxes inside this container. test.sh builds and runs it;
+# the build context is the repository root.
 
 ARG RUST_VERSION=1.95.0
 ARG DEBIAN=trixie
@@ -15,7 +15,7 @@ ARG PROTOC_VERSION=29.6
 # The Docker and Podman compute drivers live in ai-openshell/desktop. This
 # commit is known to work with this checkout.
 ARG DESKTOP_COMMIT=cf15f84a01a9e0c27f1c012411979d288980ab1a
-# Parallel compile jobs. Each can take over 1 GiB, so keep this low on a
+# Parallel compile jobs. Each can take 2-3 GiB, so keep this low on a
 # Docker Desktop or Podman machine VM with little memory.
 ARG BUILD_JOBS=2
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -27,7 +27,7 @@ RUN case "$(uname -m)" in aarch64) arch=aarch_64 ;; *) arch="$(uname -m)" ;; esa
     && unzip -q /tmp/protoc.zip -d /usr/local \
     && rm /tmp/protoc.zip
 ENV PROTOC=/usr/local/bin/protoc CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
-RUN mkdir /out
+RUN mkdir /out /licenses
 
 # The driver first: it does not depend on this checkout, so the layer stays
 # cached while the checkout changes. desktop's rust-toolchain.toml selects its
@@ -38,7 +38,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && git -C /desktop-src checkout --quiet "$DESKTOP_COMMIT" \
     && cd /desktop-src \
     && CARGO_TARGET_DIR=/desktop/target cargo build -j "$BUILD_JOBS" -p openshell-driver-podman \
-    && cp /desktop/target/debug/openshell-driver-podman /out/
+    && cp /desktop/target/debug/openshell-driver-podman /out/ \
+    && cp LICENSE /licenses/LICENSE.openshell-driver-podman
 
 WORKDIR /src
 COPY . .
@@ -63,7 +64,15 @@ RUN python3 -m venv /opt/middleware \
 # /var/lib/containers rather than in this container's own small layer.
 RUN printf '[engine]\ncgroup_manager="cgroupfs"\nevents_logger="file"\nimage_copy_tmp_dir="storage"\n' \
       >/etc/containers/containers.conf
+LABEL org.opencontainers.image.title="switchboard-e2e" \
+      org.opencontainers.image.description="OpenShell, built from the Agent Switchboard fork, with its end-to-end examples" \
+      org.opencontainers.image.source="https://github.com/plato-pub/agent-switchboard" \
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/ /opt/switchboard/bin/
+# The licenses of the binaries above and of what is compiled into them. The
+# Debian packages keep theirs under /usr/share/doc.
+COPY LICENSE THIRD-PARTY-NOTICES /opt/switchboard/
+COPY --from=build /licenses/ /opt/switchboard/
 COPY proto/ /opt/switchboard/proto/
 COPY e2e/switchboard/ /opt/switchboard/e2e/switchboard/
 COPY e2e/ml-sandbox/ /opt/switchboard/e2e/ml-sandbox/

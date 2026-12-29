@@ -99,7 +99,9 @@ EOF
   wait_for middleware "$MIDDLEWARE_PID" grep -q serving "$LOGS/middleware.log"
 
   echo "INFO starting gateway"
-  env -u OPENSHELL_DRIVERS -u OPENSHELL_COMPUTE_DRIVER "$GATEWAY_BIN" \
+  # OpenShell reports usage to its own project by default. These are a fork's
+  # binaries, so turn that off; the gateway passes the setting to sandboxes.
+  env -u OPENSHELL_DRIVERS -u OPENSHELL_COMPUTE_DRIVER OPENSHELL_TELEMETRY_ENABLED=false "$GATEWAY_BIN" \
     --compute-driver "$DRIVER" --config "$TMP/gateway.toml" \
     --bind-address 127.0.0.1 --port "$gateway_port" --health-port "$health_port" \
     --metrics-port 0 --disable-tls --db-url "sqlite://$TMP/gateway.db" >"$LOGS/gateway.log" 2>&1 &
