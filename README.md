@@ -46,7 +46,7 @@ every HTTP request it makes is checked against rules in a text file.
 ```shell
 brew install podman
 git clone <this repository> && cd agent-switchboard
-export E2E_IMAGE=ghcr.io/chihpowen/switchboard-e2e:latest   # optional: skip the long build
+export E2E_IMAGE=ghcr.io/plato-pub/switchboard-e2e:latest   # optional: skip the long build
 e2e/switchboard/agents/codex.sh ~/.codex ~/my-project
 e2e/switchboard/agents/claude.sh ~/.claude ~/my-project
 ```
@@ -60,7 +60,7 @@ for example `codex.sh ~/.codex . -- exec "summarize README.md"`.
   it has less. They then build OpenShell into one image, which took 11 minutes
   on an Apple silicon Mac with an empty build cache, and build the sandbox
   image, which we have not timed. Later runs started in under a minute.
-- **A prebuilt image** is at `ghcr.io/chihpowen/switchboard-e2e:latest`, for
+- **A prebuilt image** is at `ghcr.io/plato-pub/switchboard-e2e:latest`, for
   Apple silicon (arm64) only. We publish it as a convenience, with no promise
   that it matches the latest commit. Setting `E2E_IMAGE` to it skips the
   OpenShell build; the sandbox image is still built once. Without `E2E_IMAGE`
