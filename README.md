@@ -174,4 +174,12 @@ with each.
 - [docs/switchboard](docs/switchboard/README.md): goals and design decisions.
 - [README.openshell.md](README.openshell.md): OpenShell itself.
 
+## Development tools
+
+The changes in this fork were written with
+[Claude Code](https://claude.com/claude-code), Anthropic's coding agent,
+using the Claude Opus 5.5 and Claude Fable 5.2 models.
+
+## License
+
 Apache-2.0, like OpenShell. See [LICENSE](LICENSE).
