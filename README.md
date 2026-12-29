@@ -61,10 +61,11 @@ for example `codex.sh ~/.codex . -- exec "summarize README.md"`.
   on an Apple silicon Mac with an empty build cache, and build the sandbox
   image, which we have not timed. Later runs started in under a minute.
 - **A prebuilt image** is at `ghcr.io/plato-pub/switchboard-e2e:latest`, for
-  Apple silicon (arm64) only. We publish it as a convenience, with no promise
-  that it matches the latest commit. Setting `E2E_IMAGE` to it skips the
-  OpenShell build; the sandbox image is still built once. Without `E2E_IMAGE`
-  the scripts build from your checkout.
+  Apple silicon Macs (arm64) only; there is no x86-64 (amd64) image. We
+  publish it as a convenience, with no promise that it matches the latest
+  commit. Setting `E2E_IMAGE` to it skips the OpenShell build; the sandbox
+  image is still built once. Without `E2E_IMAGE` the scripts build from your
+  checkout.
 - **Signing in:** Codex reads its sign-in from `auth.json` in the config
   folder, so run `codex login` on the Mac first. Claude Code on macOS keeps
   its sign-in in the Keychain, not in `~/.claude`, so sign in inside the
@@ -183,3 +184,7 @@ using the Claude Opus 5.5 and Claude Fable 5.2 models.
 ## License
 
 Apache-2.0, like OpenShell. See [LICENSE](LICENSE).
+
+Agent Switchboard is an independent fork of
+[OpenShell](https://github.com/ai-openshell/openshell). It is not affiliated
+with or endorsed by the OpenShell project or its maintainers.
