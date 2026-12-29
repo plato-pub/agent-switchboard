@@ -20,6 +20,8 @@ mkdir -p "$LOGS"
 case "$AGENT" in
   claude)
     CONFIG_TARGET=/sandbox/.claude
+    SIGN_IN=.credentials.json
+    SETTINGS=(settings.json .claude.json)
     # WebSearch runs on Anthropic's servers, out of the middleware's sight,
     # and WebFetch would first ask api.anthropic.com about each domain.
     COMMAND=(claude --dangerously-skip-permissions --disallowedTools WebSearch
@@ -29,15 +31,28 @@ case "$AGENT" in
     ;;
   codex)
     CONFIG_TARGET=/sandbox/.codex
+    SIGN_IN=auth.json
+    SETTINGS=(config.toml)
     # Codex's own sandbox cannot run inside OpenShell's, which replaces it.
     # Uncompressed requests let a check rule read what Codex sends its model.
+    # Codex sets up its databases in a new config folder, and SQLite needs a
+    # folder it can write temporary files to.
     COMMAND=(codex --dangerously-bypass-approvals-and-sandbox
       -c features.enable_request_compression=false)
-    ENVIRONMENT=(--env "CODEX_HOME=$CONFIG_TARGET")
+    ENVIRONMENT=(--env "CODEX_HOME=$CONFIG_TARGET" --env "SQLITE_TMPDIR=$CONFIG_TARGET")
     BINARIES=("/usr/local/lib/node_modules/@openai/codex/**")
     ;;
   *) echo "unknown agent: $AGENT" >&2; exit 2 ;;
 esac
+
+# The agent's config folder for this run: copies of its sign-in and settings
+# files, in this container. Any user may write it, since the sandbox user's
+# uid varies.
+mkdir -p /agent/config
+for file in "$SIGN_IN" "${SETTINGS[@]}"; do
+  [[ ! -f "/agent/config-source/$file" ]] || cp "/agent/config-source/$file" /agent/config/
+done
+chmod -R a+rwX /agent/config
 
 # shellcheck source=../setup.sh
 source "$HERE/setup.sh" >>"$LOGS/setup.log"
@@ -89,6 +104,10 @@ cleanup() {
   trap - EXIT
   [[ -z "${WATCHER_PID:-}" ]] || kill "$WATCHER_PID" 2>/dev/null || true
   stop_stack "$SANDBOX_NAME"
+  # Hand a renewed sign-in back to run-agent.sh.
+  if [[ -s "/agent/config/$SIGN_IN" ]] && ! cmp -s "/agent/config/$SIGN_IN" "/agent/config-source/$SIGN_IN"; then
+    cp "/agent/config/$SIGN_IN" /agent/sign-in/ || true
+  fi
   rm -rf "$TMP"
   echo "INFO request log: $E2E_HOST_LOGS/requests.jsonl" >&2
   exit "$status"
