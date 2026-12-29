@@ -6,11 +6,16 @@ An example script for a check rule in an access file:
 
     check POST chatgpt.com/backend-api/codex/responses pii_check.py
 
-It reads a request to OpenAI's Responses API, which Codex uses, or Chat
-Completions API from stdin. A model request carries the whole conversation, so
-it checks only the last message, which is the new prompt or tool result:
-earlier messages were the last one in an earlier request. A body in another
-format is rejected.
+It reads a model request from stdin: a JSON object with an "input" (OpenAI's
+Responses API, which Codex uses) or "messages" (Chat Completions) field. A body
+without either is rejected. It was written for Codex and has not been tried on
+other agents.
+
+A model request carries the whole conversation, so the script checks only the
+last message, which is the new prompt or tool result. That leaves gaps: a
+message that was rejected is not looked at again when a later request carries
+it as an earlier message, and neither are other messages added in the same
+request, nor the "instructions" field.
 
 It looks for email addresses, US social security numbers, payment card numbers
 that pass the Luhn check, and US phone numbers. It prints the kinds it found,
@@ -55,8 +60,8 @@ def strings(value):
 
 
 def last_message(body):
-    """The text of a request's last message. Raises ValueError for a body in
-    another format."""
+    """The text of a request's last message. Raises ValueError for a body that
+    is not JSON or has no input or messages."""
     request = json.loads(body)
     # Responses API: input, a string or a list. Chat Completions API: messages.
     messages = request.get("input", request.get("messages")) if isinstance(request, dict) else None
@@ -69,7 +74,7 @@ def main():
     try:
         text = last_message(sys.stdin.buffer.read())
     except ValueError:
-        print("not an OpenAI Responses or Chat Completions request")
+        print("not a model request with input or messages")
         sys.exit(1)
     found = [kind for kind, pattern in PATTERNS.items() if pattern.search(text)]
     if any(luhn(re.sub(r"\D", "", match.group())) for match in CARD.finditer(text)):

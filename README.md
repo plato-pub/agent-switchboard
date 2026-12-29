@@ -7,7 +7,9 @@ in charge of a sandbox's outgoing HTTP calls. OpenShell's supervisor
 middleware can already allow, deny, or rewrite a call. Switchboard adds the
 missing piece: the service can **answer the call itself**, and OpenShell then
 does not connect to the original server. That makes it possible to fake or
-simulate an HTTP/1.x service an agent talks to.
+simulate an HTTP/1.x service an agent talks to. The service's host name must
+still resolve to an address the sandbox policy allows; only the connection is
+skipped.
 
 ## Why
 
@@ -45,27 +47,34 @@ every HTTP request it makes is checked against rules in a text file.
 
 ```shell
 brew install podman
-git clone <this repository> && cd agent-switchboard
+git clone https://github.com/plato-pub/agent-switchboard && cd agent-switchboard
 export E2E_IMAGE=ghcr.io/plato-pub/switchboard-e2e:latest   # optional: skip the long build
 e2e/switchboard/agents/codex.sh ~/.codex ~/my-project
 e2e/switchboard/agents/claude.sh ~/.claude ~/my-project
 ```
 
 The first argument is the agent's config folder and the second is the folder it
-works in; the agent reads and writes both. Arguments after `--` go to the agent,
-for example `codex.sh ~/.codex . -- exec "summarize README.md"`.
+works in. The agent reads and writes the work folder. From the config folder it
+gets only a copy of its sign-in and settings files, and only a renewed sign-in
+is copied back, so the agent can't change your real config. Arguments after
+`--` go to the agent, for example
+`codex.sh ~/.codex . -- exec "summarize README.md"`.
 
 - **The first run builds from source.** If no engine is running, the scripts
   create a Podman machine with 4 GiB, or start yours and raise it to 4 GiB if
-  it has less. They then build OpenShell into one image, which took 11 minutes
-  on an Apple silicon Mac with an empty build cache, and build the sandbox
-  image, which we have not timed. Later runs started in under a minute.
+  it has less. They then build OpenShell into one image, from this checkout
+  plus the Podman compute driver from `ai-openshell/desktop`. That took 11
+  minutes on an Apple silicon Mac, in a 4 GiB Podman machine with an empty
+  build cache. They also build the sandbox image, which we have not timed.
+  Later runs started in under a minute.
 - **A prebuilt image** is at `ghcr.io/plato-pub/switchboard-e2e:latest`, for
   Apple silicon Macs (arm64) only; there is no x86-64 (amd64) image. We
   publish it as a convenience, with no promise that it matches the latest
   commit. Setting `E2E_IMAGE` to it skips the OpenShell build; the sandbox
   image is still built once. Without `E2E_IMAGE` the scripts build from your
-  checkout.
+  checkout; with it set, nothing is built, and `E2E_REBUILD=1` is refused.
+- **No telemetry:** OpenShell reports anonymous usage to its own project by
+  default. The scripts turn that off, because these are a fork's binaries.
 - **Signing in:** Codex reads its sign-in from `auth.json` in the config
   folder, so run `codex login` on the Mac first. Claude Code on macOS keeps
   its sign-in in the Keychain, not in `~/.claude`, so sign in inside the
@@ -96,17 +105,20 @@ allow GET *.google.com
 allow * api.openai.com
 ```
 
-- `METHOD` is an HTTP method or `*`. `PATTERN` matches `host/path?query`,
-  where `*` matches anything; without a `/` it matches the host alone. A `~`
-  prefix makes it a regular expression.
+- `METHOD` is an HTTP method or `*`. `PATTERN` is `host`, `host/path` or
+  `host/path?query`, where `*` matches anything within its part. Without a
+  path it matches any path, and without a query any query. A `~` prefix makes
+  it a regular expression, which needs another rule to name its host.
 - A request that a `disallow` rule matches, or that no rule matches, gets
   `403` with a reason code. A host that no rule names is refused earlier: the
   connection fails before any request is sent.
 - A `check` rule pipes the request body to a script, and lets the request
   through only if the script exits 0. The example
   [pii_check.py](e2e/switchboard/agents/pii_check.py) reads what Codex sends
-  its model and rejects a last message, a prompt or a tool result, that looks
-  like personal data. Its rule is in `access.txt`, commented out.
+  its model and rejects the request when its last message, the new prompt or
+  tool result, looks like personal data. It checks only that message: one it
+  rejected is not checked again in a later request, so start a new session
+  after a rejection. Its rule is in `access.txt`, commented out.
 - The rules are reread every 2 seconds, without restarting the agent. Pass
   `--access FILE` to use another file. The default allows any method to each
   agent's model API and sign-in hosts, and GET from Wikipedia and PyPI.
@@ -188,3 +200,9 @@ Apache-2.0, like OpenShell. See [LICENSE](LICENSE).
 Agent Switchboard is an independent fork of
 [OpenShell](https://github.com/ai-openshell/openshell). It is not affiliated
 with or endorsed by the OpenShell project or its maintainers.
+
+The files this fork keeps from OpenShell unchanged, among them `SECURITY.md`,
+`MAINTAINERS.md`, `CONTRIBUTING.md`, `GOVERNANCE.md`, `CODE_OF_CONDUCT.md` and
+the issue templates, describe the OpenShell project and its maintainers, not
+this fork. Report a problem with the fork in an issue on this repository, not
+to OpenShell.

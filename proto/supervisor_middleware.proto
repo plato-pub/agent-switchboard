@@ -134,8 +134,8 @@ message MiddlewareBinding {
   // Maximum request body, WebSocket message, or response body unit/replacement.
   // Required for payload-bearing operations. An HTTP binding of a service that
   // requires the HTTP hooks capability may leave this zero: OpenShell
-  // then offers it no body modes, so it can only continue or deny at
-  // preflight. Such a binding is excluded from the comparison with the
+  // then offers it no body modes, so it can only continue, deny, or respond
+  // at preflight. Such a binding is excluded from the comparison with the
   // registration's operator-configured max_payload_bytes; every other binding
   // uses the operator limit, which cannot exceed what that binding advertises.
   uint64 max_payload_bytes = 3;
@@ -293,8 +293,8 @@ message HttpRequestHookPreflight {
   // Validated service configuration. Limited to 64 KiB encoded.
   google.protobuf.Struct config = 5;
   // Body modes this request is eligible for. Empty permits only
-  // continue_without_body or deny. When no permitted mode suits the stage,
-  // it continues or denies, with a reason_code saying why.
+  // continue_without_body, deny, or respond. When no permitted mode suits the
+  // stage, it continues, denies, or responds, with a reason_code saying why.
   repeated HttpBodyMode permitted_body_modes = 6;
   // One entry for each body mode that permitted_body_modes omits, with the
   // rule that removed it. Empty when the binding's max_payload_bytes is 0,
@@ -525,14 +525,15 @@ message HttpDenial {
 
 // Terminal answer to a request, supplied by the service at preflight or in
 // place of whole_body_result. OpenShell returns it to the sandbox, does not
-// forward the request to the external service, and closes the connection.
+// forward the request to the original server, and closes the connection.
 message HttpSuppliedResponse {
   // 200 to 599.
   uint32 status_code = 1;
   // Any header except framing and connection headers, proxy authentication
-  // headers, and OpenShell's own. Content-Length must match the body, or
-  // describe the body that an answer to HEAD or a 304 omits; OpenShell adds
-  // it otherwise, and adds X-OpenShell-Request-Id and Connection.
+  // headers, and OpenShell's own; at most 64 headers and 32 KiB. A
+  // Content-Length must match the body unless the body is empty, as in an
+  // answer to HEAD or a 304, and a 204 must not carry one. OpenShell adds it
+  // when left out, and adds X-OpenShell-Request-Id and Connection.
   repeated HttpHeader headers = 2;
   // At most 4 MiB, and empty for 204 and 304.
   bytes body = 3;
