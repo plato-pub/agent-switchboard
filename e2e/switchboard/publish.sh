@@ -42,6 +42,8 @@ while (($#)); do
   shift
 done
 
+# This publishes the image built here, whatever E2E_IMAGE names.
+unset E2E_IMAGE
 # shellcheck source=engine.sh
 source "$HERE/engine.sh"
 if [[ "$BUILD" == 1 ]]; then prepare_image always; else prepare_image missing; fi
@@ -82,9 +84,9 @@ arch="$("$ENGINE" image inspect --format '{{.Architecture}}' "$IMAGE")"
 cat <<EOF
 PASS pushed $TARGET:$TAG and :$COMMIT ($arch only)
 
-The package starts private. To share it, open
-  https://github.com/users/$OWNER/packages/container/package/$NAME/settings
-(for an organization, orgs/$OWNER in place of users/$OWNER) and set its
-visibility to public. Others then run, from a checkout:
+The package starts private. To share it, open the package on GitHub (under
+Packages on the owner's page), choose Package settings, and change its
+visibility to public. An organization must first allow public packages in its
+own settings. Others then run, from a checkout:
   E2E_IMAGE=$TARGET:$TAG e2e/switchboard/agents/codex.sh ~/.codex "\$PWD"
 EOF

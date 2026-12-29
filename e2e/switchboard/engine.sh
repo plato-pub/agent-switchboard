@@ -83,8 +83,6 @@ prepare_image() {
   ENGINE="$(pick_engine)"
   echo "INFO using $ENGINE"
   if [[ -n "${E2E_IMAGE:-}" ]]; then
-    [[ "$1" == missing ]] ||
-      { echo "FAIL E2E_IMAGE is set, so nothing is built; unset it to build from this checkout" >&2; exit 1; }
     "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 || "$ENGINE" pull "$IMAGE" ||
       { echo "FAIL cannot pull $IMAGE; unset E2E_IMAGE to build from this checkout" >&2; exit 1; }
     return 0

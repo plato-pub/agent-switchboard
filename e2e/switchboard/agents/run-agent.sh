@@ -65,6 +65,8 @@ ACCESS_DIR="$(absolute "$(dirname "$ACCESS")")"
 
 # shellcheck source=../engine.sh
 source "$HERE/engine.sh"
+[[ "${E2E_REBUILD:-0}" != 1 || -z "${E2E_IMAGE:-}" ]] ||
+  { echo "FAIL E2E_IMAGE is set, so nothing is built; unset it to use E2E_REBUILD" >&2; exit 2; }
 if [[ "${E2E_REBUILD:-0}" == 1 ]]; then prepare_image always; else prepare_image missing; fi
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/switchboard"
