@@ -60,12 +60,18 @@ is copied back, so the agent can't change your real config. Arguments after
 `--` go to the agent, for example
 `codex.sh ~/.codex . -- exec "summarize README.md"`.
 
+- **What the Mac needs:** Podman or Docker Desktop, with a Linux kernel that
+  has Landlock (Linux 6.2 or newer) in its VM. Current versions of both have
+  it. Docker Desktop 4.4 did not, and the sandbox exited at once with "Landlock
+  ABI v3 or newer (Linux 6.2+) is required". On an Intel Mac use Docker
+  Desktop: Homebrew's Podman is for Apple silicon only.
 - **The first run builds from source.** If no engine is running, the scripts
   create a Podman machine with 4 GiB, or start yours and raise it to 4 GiB if
   it has less. They then build OpenShell into one image, from this checkout
   plus the Podman compute driver from `ai-openshell/desktop`. That took 11
   minutes on an Apple silicon Mac, in a 4 GiB Podman machine with an empty
-  build cache. They also build the sandbox image, which we have not timed.
+  build cache, and about 40 minutes on an Intel Mac, in a 4 GiB Docker Desktop
+  VM. They also build the sandbox image, which we have not timed.
   Later runs started in under a minute.
 - **A prebuilt image** is at `ghcr.io/plato-pub/switchboard-e2e:latest`, for
   Apple silicon Macs (arm64) only; there is no x86-64 (amd64) image. We
@@ -78,13 +84,14 @@ is copied back, so the agent can't change your real config. Arguments after
 - **Signing in:** Codex reads its sign-in from `auth.json` in the config
   folder, so run `codex login` on the Mac first. Claude Code on macOS keeps
   its sign-in in the Keychain, not in `~/.claude`, so sign in inside the
-  sandbox with `/login`.
+  sandbox with `/login`. That sign-in is copied back to the config folder as
+  `.credentials.json`, and later runs start signed in.
 - **Folders on an external disk:** by default Podman's VM sees only `/Users`,
   `/private` and `/var/folders`. The scripts name any folder it can't see and
   print the commands that recreate the machine with `/Volumes` shared.
 
-What we tested: Codex, on macOS with Podman. The Claude Code script, Docker,
-and Linux hosts have had little or no testing.
+What we tested: Codex, on an Apple silicon Mac with Podman, and Claude Code,
+on an Intel Mac with Docker Desktop. Linux hosts have had little or no testing.
 
 ## Access rules
 
