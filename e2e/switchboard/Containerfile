@@ -61,8 +61,10 @@ RUN python3 -m venv /opt/middleware \
     && /opt/middleware/bin/pip install --quiet --no-cache-dir "grpcio>=1.66" "grpcio-tools>=1.66"
 # Podman inside a container: plain cgroupfs, file-based events, and its storage,
 # including layers staged while building images, on the volume test.sh mounts at
-# /var/lib/containers rather than in this container's own small layer.
-RUN printf '[engine]\ncgroup_manager="cgroupfs"\nevents_logger="file"\nimage_copy_tmp_dir="storage"\n' \
+# /var/lib/containers rather than in this container's own small layer. Debian's
+# netavark defaults to nftables and runs nft, which this image does not have, so
+# name the iptables driver that it does.
+RUN printf '[engine]\ncgroup_manager="cgroupfs"\nevents_logger="file"\nimage_copy_tmp_dir="storage"\n[network]\nfirewall_driver="iptables"\n' \
       >/etc/containers/containers.conf
 LABEL org.opencontainers.image.title="switchboard-e2e" \
       org.opencontainers.image.description="OpenShell, built from the Agent Switchboard fork, with its end-to-end examples" \
