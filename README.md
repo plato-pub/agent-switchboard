@@ -74,9 +74,9 @@ is copied back, so the agent can't change your real config. Arguments after
   VM. They also build the sandbox image, which we have not timed.
   Later runs started in under a minute.
 - **A prebuilt image** is at `ghcr.io/plato-pub/switchboard-e2e:latest`, for
-  Apple silicon Macs (arm64) only; there is no x86-64 (amd64) image. We
-  publish it as a convenience, with no promise that it matches the latest
-  commit. Setting `E2E_IMAGE` to it skips the OpenShell build; the sandbox
+  Apple silicon (arm64) and x86-64 (amd64); the engine pulls the one for its
+  machine. We publish it as a convenience, with no promise that either matches
+  the latest commit. Setting `E2E_IMAGE` to it skips the OpenShell build; the sandbox
   image is still built once. Without `E2E_IMAGE` the scripts build from your
   checkout; with it set, nothing is built, and `E2E_REBUILD=1` is refused.
 - **No telemetry:** OpenShell reports anonymous usage to its own project by
